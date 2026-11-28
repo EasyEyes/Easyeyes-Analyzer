@@ -578,8 +578,28 @@ register_plots_tab_server <- function(output,
     test_retest_plots <- get_test_retest(df_list())
   aud_plots <- plot_auditory_crowding(df_list()$quest_unsummarized, df_list()$crowding)
     crowding_duration_plots <- plot_crowding_vs_duration_plots(df_list()$crowding)
+    color_transparency <- plot_color_transparency_plots(
+      files()$data_list,
+      files()$summary_list
+    )
     
     plot_calls <- list(
+      list(
+        plot = color_transparency$threshold_individual,
+        fname = "color-transparency-threshold-individual"
+      ),
+      list(
+        plot = color_transparency$threshold_geomean,
+        fname = "color-transparency-threshold-geomean"
+      ),
+      list(
+        plot = color_transparency$speed_normalized_individual,
+        fname = "color-rsvp-speed-vs-normalized-transparency-individual"
+      ),
+      list(
+        plot = color_transparency$speed_normalized_geomean,
+        fname = "color-rsvp-speed-vs-normalized-transparency-geomean"
+      ),
       list(plot = aud_plots$scatter, fname = 'auditory-crowding-melody-db-vs-crowding-threshold'),
       list(plot = test_retest_plots$reading, fname = 'retest-test-reading'),
       list(plot = test_retest_plots$pCrowding, fname = 'retest-test-peripheral-crowding'),
@@ -610,7 +630,10 @@ register_plots_tab_server <- function(output,
     for (call in plot_calls) {
       plot <- call$plot
       if (!is.null(plot)) {
-        plot <- plot + scale_color_manual(values = colorPalette)
+        # Color-transparency plots already encode text color in the palette.
+        if (!grepl("^color-", call$fname)) {
+          plot <- plot + scale_color_manual(values = colorPalette)
+        }
         plot <- add_experiment_title(plot, experiment_names())
         res <- append_plot_list(l, fileNames, plot, call$fname)
         l <- res$plotList
