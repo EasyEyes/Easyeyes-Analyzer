@@ -593,12 +593,20 @@ register_plots_tab_server <- function(output,
         fname = "color-transparency-threshold-geomean"
       ),
       list(
+        plot = color_transparency$threshold_residual,
+        fname = "color-transparency-threshold-residual"
+      ),
+      list(
         plot = color_transparency$speed_normalized_individual,
         fname = "color-rsvp-speed-vs-normalized-transparency-individual"
       ),
       list(
         plot = color_transparency$speed_normalized_geomean,
         fname = "color-rsvp-speed-vs-normalized-transparency-geomean"
+      ),
+      list(
+        plot = color_transparency$speed_normalized_residual,
+        fname = "color-rsvp-speed-vs-normalized-transparency-residual"
       ),
       list(plot = aud_plots$scatter, fname = 'auditory-crowding-melody-db-vs-crowding-threshold'),
       list(plot = test_retest_plots$reading, fname = 'retest-test-reading'),
@@ -631,10 +639,23 @@ register_plots_tab_server <- function(output,
       plot <- call$plot
       if (!is.null(plot)) {
         # Color-transparency plots already encode text color in the palette.
+        # Preserve panel-size / color_rsvp tags across ggplot "+" (attrs drop).
+        disp_w <- attr(plot, "plots_display_width_in", exact = TRUE)
+        disp_h <- attr(plot, "plots_display_height_in", exact = TRUE)
+        is_color_rsvp <- isTRUE(attr(plot, "color_rsvp_plot", exact = TRUE))
         if (!grepl("^color-", call$fname)) {
           plot <- plot + scale_color_manual(values = colorPalette)
         }
         plot <- add_experiment_title(plot, experiment_names())
+        if (is.numeric(disp_w) && length(disp_w) >= 1 && is.finite(disp_w[1])) {
+          attr(plot, "plots_display_width_in") <- as.numeric(disp_w[1])
+        }
+        if (is.numeric(disp_h) && length(disp_h) >= 1 && is.finite(disp_h[1])) {
+          attr(plot, "plots_display_height_in") <- as.numeric(disp_h[1])
+        }
+        if (is_color_rsvp) {
+          attr(plot, "color_rsvp_plot") <- TRUE
+        }
         res <- append_plot_list(l, fileNames, plot, call$fname)
         l <- res$plotList
         fileNames <- res$fileNames
@@ -773,6 +794,8 @@ register_plots_tab_server <- function(output,
   # Non-blocking Plots progress popup (www/plotsPageProgress.js).
   plotsProgressGen <- reactiveVal(0L)
   plotsProgressStartedAt <- reactiveVal(NULL)
+  # Generation for which we already pushed done=TRUE (avoid re-spam).
+  plotsProgressCompletedGen <- reactiveVal(-1L)
   # Bumps only on files()/df_list() — identifies cached PNGs for this dataset.
   plotsContentGen <- reactiveVal(0L)
   plotsProgressStartedForContentGen <- reactiveVal(-1L)
@@ -852,6 +875,7 @@ register_plots_tab_server <- function(output,
   start_plots_progress <- function(stage = "Preparing plots …") {
     gen <- as.integer(plotsProgressGen()) + 1L
     plotsProgressGen(gen)
+    plotsProgressCompletedGen(-1L)
     plotsProgressStartedAt(Sys.time())
     send_plots_progress(
       session,
@@ -1272,6 +1296,13 @@ register_plots_tab_server <- function(output,
       return(invisible(NULL))
     }
 
+    # One done push per progress generation — re-firing this observe (common
+    # after upload-on-Plots while girafe/later widgets settle) must not keep
+    # poking the client or it never leaves the finishing state.
+    if (isolate(plotsProgressCompletedGen()) == gen) {
+      return(invisible(NULL))
+    }
+    plotsProgressCompletedGen(gen)
     push(
       sprintf("Done. %s", format_plots_progress_elapsed(elapsed)),
       detail = "",
@@ -2052,6 +2083,15 @@ register_plots_tab_server <- function(output,
                 } else {
                   apply_plt_theme_scatter(plot_obj)
                 }
+                # Color-transparency plots: restore title/axis margins after
+                # plt_theme_scatter replaces those theme elements. Keep the
+                # color_rsvp_plot tag so PNG theme uses a compact legend.
+                if (isTRUE(attr(plot_obj, "color_rsvp_plot", exact = TRUE))) {
+                  if (exists("color_rsvp_title_offset_theme", mode = "function")) {
+                    plot_to_save <- plot_to_save + color_rsvp_title_offset_theme()
+                  }
+                  attr(plot_to_save, "color_rsvp_plot") <- TRUE
+                }
                 plot_to_save <- copy_png_axis_scale_attrs(plot_obj, plot_to_save)
                 # All Plots-tab scatters: axis numbers +50%, axis titles +30%.
                 plot_to_save <- tag_png_axis_scales(
@@ -2117,6 +2157,12 @@ register_plots_tab_server <- function(output,
 
           plot_obj <- scatterDiagrams()$plotList[[ii]]
           plot_to_save <- apply_plt_theme_scatter(plot_obj)
+          if (isTRUE(attr(plot_obj, "color_rsvp_plot", exact = TRUE))) {
+            if (exists("color_rsvp_title_offset_theme", mode = "function")) {
+              plot_to_save <- plot_to_save + color_rsvp_title_offset_theme()
+            }
+            attr(plot_to_save, "color_rsvp_plot") <- TRUE
+          }
           plot_to_save <- copy_png_axis_scale_attrs(plot_obj, plot_to_save)
           # All Plots-tab scatters: axis numbers +50%, axis titles +30%.
           plot_to_save <- tag_png_axis_scales(

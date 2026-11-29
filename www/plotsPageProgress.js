@@ -20,8 +20,8 @@
  */
 (function () {
   var POLL_MS = 250;
-  // Give up waiting for images that never fire load/error after R is done.
-  var BROWSER_DRAIN_MAX_MS = 15000;
+  // Give up waiting for <img> load after R is done (widgets are ignored).
+  var BROWSER_DRAIN_MAX_MS = 5000;
   // Browser-started run with R idle this long and silent: nothing to plot.
   var AWAIT_IDLE_GIVE_UP_MS = 8000;
 
@@ -289,6 +289,7 @@
   function showDone() {
     var el = ensurePanel();
     state.running = false;
+    state.awaitingServer = false;
     state.doneUploadSeq = state.uploadSeq;
     stopTimerLoop();
     stopPoll();
@@ -320,7 +321,11 @@
     }
 
     if (state.serverDone) {
-      var drained = counts.loadingImages === 0 && counts.waitingOutputs === 0;
+      // R progressive PNG stages are authoritative. Do not wait on unrelated
+      // recalculating widgets (girafe / stacked / etc.) — those can churn
+      // forever after upload-on-Plots and would block Done indefinitely.
+      // Only wait briefly for <img> bytes; then show Done.
+      var drained = counts.loadingImages === 0;
       var waitedTooLong = state.serverDoneAt &&
         Date.now() - state.serverDoneAt > BROWSER_DRAIN_MAX_MS;
       if (drained || waitedTooLong || !onPlotsTab()) {
@@ -374,13 +379,22 @@
     }
 
     if (msg.done) {
-      state.serverDone = true;
-      state.serverDoneAt = Date.now();
+      // Latch done once per run so repeated R "done" pushes cannot reset the
+      // drain timeout (progress observe re-fires often after completion).
+      if (!state.serverDone) {
+        state.serverDone = true;
+        state.serverDoneAt = Date.now();
+      }
+      state.awaitingServer = false;
     } else if (msg.active === false) {
       return;
     } else {
-      state.serverDone = false;
-      state.serverDoneAt = null;
+      // Ignore stale stage updates after this run already finished on the server.
+      if (state.serverDone) {
+        refresh();
+        if (state.running) startPoll();
+        return;
+      }
       state.serverStage = msg.stage || "Plotting …";
       state.serverDetail = msg.detail || "";
       if (!state.running) {

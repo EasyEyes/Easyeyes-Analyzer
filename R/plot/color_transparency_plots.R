@@ -321,6 +321,19 @@ prepare_color_rsvp_normalized_speed <- function(data_list, summary_list = NULL) 
     )
 }
 
+# Always 2 columns so long prolific IDs stay readable at normal PNG legend
+# text size; grow plot height instead of shrinking the font.
+color_rsvp_participant_legend_ncol <- function(n) {
+  n <- max(0L, as.integer(n)[1])
+  if (n <= 0L) return(1L)
+  2L
+}
+
+# Inches per legend column for ~20-char IDs at normal PNG legend text (~20pt).
+color_rsvp_legend_col_width_in <- 4.0
+# Inches per legend row at that text size (key + label + spacing).
+color_rsvp_legend_row_height_in <- 0.52
+
 color_rsvp_shape_scale <- function(participants) {
   participants <- sort(unique(as.character(participants)))
   participants <- participants[!is.na(participants) & nzchar(participants)]
@@ -331,19 +344,155 @@ color_rsvp_shape_scale <- function(participants) {
   ggplot2::scale_shape_manual(
     values = shapes,
     name = NULL,
-    guide = ggplot2::guide_legend(ncol = 4)
+    guide = ggplot2::guide_legend(
+      ncol = color_rsvp_participant_legend_ncol(n),
+      override.aes = list(size = 2.4, colour = "black", alpha = 1)
+    )
   )
+}
+
+# 3 cm per log decade (factor of 10), converted to inches for Plots PNG sizing.
+color_rsvp_in_per_log_decade <- 3 / 2.54
+
+color_rsvp_threshold_breaks <- c(0.01, 0.02, 0.04, 0.10, 0.20)
+color_rsvp_threshold_break_labels <- c("0.01", "0.02", "0.04", "0.10", "0.20")
+
+color_rsvp_log_limits <- function(..., pad_frac = 0.08, min_span = 0.5) {
+  vals <- unlist(list(...), use.names = FALSE)
+  vals <- suppressWarnings(as.numeric(vals))
+  vals <- vals[is.finite(vals) & vals > 0]
+  if (length(vals) == 0) return(c(NA_real_, NA_real_))
+  r <- range(log10(vals))
+  span <- max(diff(r), min_span)
+  pad <- pad_frac * span
+  if (diff(r) < min_span) {
+    mid <- mean(r)
+    r <- c(mid - min_span / 2, mid + min_span / 2)
+  }
+  10^c(r[1] - pad, r[2] + pad)
+}
+
+# Residuals cluster near 1, so auto limits span << 1 decade and 3 cm/decade
+# sizing collapses under the participant legend. Force at least [0.1, 1]
+# (one decade); expand if data fall outside.
+color_rsvp_residual_log_limits <- function(..., floor = 0.1, ceiling = 1) {
+  vals <- unlist(list(...), use.names = FALSE)
+  vals <- suppressWarnings(as.numeric(vals))
+  vals <- vals[is.finite(vals) & vals > 0]
+  lo <- floor
+  hi <- ceiling
+  if (length(vals) > 0) {
+    lo <- min(lo, min(vals))
+    hi <- max(hi, max(vals))
+  }
+  # Tiny pad so points at the forced edges are not clipped.
+  color_rsvp_log_limits(lo, hi, 1, pad_frac = 0.04, min_span = 1)
+}
+
+color_rsvp_log_breaks_1_3 <- function(lims) {
+  lims <- lims[is.finite(lims) & lims > 0]
+  if (length(lims) == 0) return(numeric())
+  lo <- floor(log10(min(lims))) - 1L
+  hi <- ceiling(log10(max(lims))) + 1L
+  br <- as.vector(outer(c(1, 3), 10^(lo:hi)))
+  sort(unique(br[br >= min(lims) * 0.999 & br <= max(lims) * 1.001]))
+}
+
+# Tag PNG canvas so each log decade is ~3 cm in the panel (plus chrome).
+# `n_legend` reserves vertical + horizontal space for the top participant
+# shape legend (long prolific IDs). Width floors at 7 in; grows only as
+# needed so legend columns are not clipped.
+color_rsvp_tag_panel_size <- function(p,
+                                      ylim,
+                                      xlim = NULL,
+                                      n_cat_x = NULL,
+                                      n_legend = 0,
+                                      margin_h_in = 1.7,
+                                      margin_w_in = 1.0) {
+  ylim <- ylim[is.finite(ylim) & ylim > 0]
+  if (length(ylim) < 2) return(p)
+  y_span <- diff(range(log10(ylim)))
+  panel_h <- max(y_span, 0.5) * color_rsvp_in_per_log_decade
+  if (!is.null(xlim)) {
+    xlim <- xlim[is.finite(xlim) & xlim > 0]
+    x_span <- if (length(xlim) >= 2) diff(range(log10(xlim))) else y_span
+    panel_w <- max(x_span, 0.5) * color_rsvp_in_per_log_decade
+  } else {
+    # Discrete x (4 colors): keep panel width comparable to height.
+    n_cat_x <- if (is.null(n_cat_x)) 4L else as.integer(n_cat_x)
+    panel_w <- max(n_cat_x * (1.4 / 2.54), panel_h * 0.9)
+  }
+  n_legend <- max(0L, as.integer(n_legend)[1])
+  legend_ncol <- color_rsvp_participant_legend_ncol(n_legend)
+  # Participant legend on top (2 cols) + text-color legend row.
+  # Grow height with row count so names stay at normal font size.
+  legend_h <- if (n_legend > 0) {
+    n_rows <- ceiling(n_legend / legend_ncol)
+    1.1 + n_rows * color_rsvp_legend_row_height_in
+  } else {
+    0.35
+  }
+  legend_w <- if (n_legend > 0) {
+    legend_ncol * color_rsvp_legend_col_width_in + 0.5
+  } else {
+    0
+  }
+  # Width fits 2 long-ID columns; height grows with legend rows.
+  attr(p, "plots_display_width_in") <- max(panel_w + margin_w_in, 7, legend_w)
+  attr(p, "plots_display_height_in") <- panel_h + margin_h_in + legend_h
+  color_rsvp_tag_plot(p)
+}
+
+# Mark color-transparency plots so render can re-apply title offsets
+# after plt_theme_scatter (which replaces title/subtitle theme elements).
+color_rsvp_tag_plot <- function(p) {
+  attr(p, "color_rsvp_plot") <- TRUE
+  p
+}
+
+# Title/subtitle/axis margins to prevent overlap without widening the canvas.
+# Sizes match plt_theme_scatter; re-applied after that theme at PNG render.
+color_rsvp_title_offset_theme <- function() {
+  ggplot2::theme(
+    plot.title.position = "plot",
+    plot.subtitle.position = "plot",
+    plot.title = ggplot2::element_text(
+      size = 9,
+      hjust = 0,
+      margin = ggplot2::margin(t = 0, b = 2)
+    ),
+    plot.subtitle = ggplot2::element_text(
+      size = 18,
+      hjust = 0,
+      lineheight = 1.05,
+      margin = ggplot2::margin(t = 2, b = 14)
+    ),
+    axis.title.y = ggplot2::element_text(
+      margin = ggplot2::margin(r = 10)
+    ),
+    axis.title.x = ggplot2::element_text(
+      margin = ggplot2::margin(t = 6)
+    ),
+    plot.margin = ggplot2::margin(
+      t = 0.15, r = 0.45, b = 0.15, l = 0.2, unit = "inch"
+    )
+  )
+}
+
+color_rsvp_n_label <- function(n) {
+  tibble::tibble(label = paste0("N=", as.integer(n)))
 }
 
 color_rsvp_theme <- function() {
   # Title/subtitle sizes come from plt_theme_scatter at render
-  # (experiment name → title size 9; plot name → subtitle size 18),
-  # matching violin plots.
+  # (experiment name → title size 9; plot name → subtitle size 18).
+  # Offsets are finalized by color_rsvp_title_offset_theme() after that.
   ggplot2::theme_bw(base_size = 14) +
+    color_rsvp_title_offset_theme() +
     ggplot2::theme(
-      plot.title.position = "panel",
-      plot.subtitle = ggplot2::element_text(margin = ggplot2::margin(b = 8)),
-      legend.position = "right",
+      legend.position = "top",
+      legend.box = "vertical",
+      legend.justification = "left",
       panel.grid.minor = ggplot2::element_blank()
     )
 }
@@ -360,7 +509,10 @@ plot_color_threshold_individual <- function(data_list, summary_list = NULL) {
     dplyr::filter(!is.na(text_color))
   if (nrow(d) == 0) return(NULL)
 
-  ggplot2::ggplot(
+  n_part <- dplyr::n_distinct(d$participant)
+  ylim <- color_rsvp_log_limits(d$threshold_transparency)
+
+  p <- ggplot2::ggplot(
     d,
     ggplot2::aes(
       x = text_color,
@@ -372,16 +524,31 @@ plot_color_threshold_individual <- function(data_list, summary_list = NULL) {
   ) +
     ggplot2::geom_line(color = "gray55", linewidth = 0.4, alpha = 0.8) +
     ggplot2::geom_point(size = 2.8) +
+    ggpp::geom_text_npc(
+      data = color_rsvp_n_label(n_part),
+      mapping = ggplot2::aes(npcx = "left", npcy = "top", label = label),
+      inherit.aes = FALSE,
+      size = 5
+    ) +
     ggplot2::scale_color_manual(values = color_rsvp_text_colors, name = "Text color") +
     color_rsvp_shape_scale(d$participant) +
-    ggplot2::scale_y_log10() +
+    ggplot2::scale_y_log10(
+      limits = ylim,
+      breaks = color_rsvp_threshold_breaks,
+      labels = color_rsvp_threshold_break_labels,
+      expand = c(0, 0)
+    ) +
     ggplot2::annotation_logticks(sides = "l") +
     ggplot2::labs(
-      subtitle = "Individual transparency threshold vs text color",
+      subtitle = "Individual transparency vs text color",
       x = "Text color",
-      y = "Threshold transparency"
+      y = "Transparency"
     ) +
     color_rsvp_theme()
+
+  color_rsvp_tag_panel_size(
+    p, ylim = ylim, n_cat_x = 4L, n_legend = n_part
+  )
 }
 
 # 2) Geometric mean transparency threshold ±SE vs text color
@@ -396,6 +563,7 @@ plot_color_threshold_geomean <- function(data_list, summary_list = NULL) {
     dplyr::filter(!is.na(text_color))
   if (nrow(d) == 0) return(NULL)
 
+  n_part <- dplyr::n_distinct(d$participant)
   summary_df <- d %>%
     dplyr::group_by(text_color) %>%
     dplyr::summarize(
@@ -412,7 +580,16 @@ plot_color_threshold_geomean <- function(data_list, summary_list = NULL) {
 
   if (nrow(summary_df) == 0) return(NULL)
 
-  ggplot2::ggplot(
+  summary_df <- summary_df %>%
+    dplyr::mutate(
+      y_lo = pmax(mean_val - se_lower, 1e-6),
+      y_hi = mean_val + se_upper
+    )
+  ylim <- color_rsvp_log_limits(
+    summary_df$y_lo, summary_df$y_hi, summary_df$mean_val
+  )
+
+  p <- ggplot2::ggplot(
     summary_df,
     ggplot2::aes(
       x = text_color,
@@ -422,25 +599,34 @@ plot_color_threshold_geomean <- function(data_list, summary_list = NULL) {
     )
   ) +
     ggplot2::geom_line(color = "gray40", linewidth = 0.6) +
-    ggplot2::geom_errorbar(
-      ggplot2::aes(
-        ymin = pmax(mean_val - se_lower, 1e-6),
-        ymax = mean_val + se_upper
-      ),
-      width = 0.12,
+    ggplot2::geom_linerange(
+      ggplot2::aes(ymin = y_lo, ymax = y_hi),
       linewidth = 0.6,
       color = "black"
     ) +
     ggplot2::geom_point(size = 3.2) +
+    ggpp::geom_text_npc(
+      data = color_rsvp_n_label(n_part),
+      mapping = ggplot2::aes(npcx = "left", npcy = "top", label = label),
+      inherit.aes = FALSE,
+      size = 5
+    ) +
     ggplot2::scale_color_manual(values = color_rsvp_text_colors, name = "Text color") +
-    ggplot2::scale_y_log10() +
+    ggplot2::scale_y_log10(
+      limits = ylim,
+      breaks = color_rsvp_threshold_breaks,
+      labels = color_rsvp_threshold_break_labels,
+      expand = c(0, 0)
+    ) +
     ggplot2::annotation_logticks(sides = "l") +
     ggplot2::labs(
-      subtitle = "Geometric mean transparency threshold vs text color",
+      subtitle = "Geometric mean transparency vs text color",
       x = "Text color",
-      y = "Threshold transparency"
+      y = "Transparency"
     ) +
     color_rsvp_theme()
+
+  color_rsvp_tag_panel_size(p, ylim = ylim, n_cat_x = 4L)
 }
 
 # 3) Individual speed vs normalized transparency
@@ -455,7 +641,11 @@ plot_color_speed_normalized_individual <- function(data_list, summary_list = NUL
     dplyr::filter(!is.na(text_color))
   if (nrow(d) == 0) return(NULL)
 
-  ggplot2::ggplot(
+  n_part <- dplyr::n_distinct(d$participant)
+  xlim <- color_rsvp_log_limits(d$normalized_transparency)
+  ylim <- color_rsvp_log_limits(d$wpm)
+
+  p <- ggplot2::ggplot(
     d,
     ggplot2::aes(
       x = normalized_transparency,
@@ -467,17 +657,36 @@ plot_color_speed_normalized_individual <- function(data_list, summary_list = NUL
   ) +
     ggplot2::geom_line(linewidth = 0.35, alpha = 0.75) +
     ggplot2::geom_point(size = 2.6) +
+    ggpp::geom_text_npc(
+      data = color_rsvp_n_label(n_part),
+      mapping = ggplot2::aes(npcx = "left", npcy = "top", label = label),
+      inherit.aes = FALSE,
+      size = 5
+    ) +
     ggplot2::scale_color_manual(values = color_rsvp_text_colors, name = "Text color") +
     color_rsvp_shape_scale(d$participant) +
-    ggplot2::scale_x_log10() +
-    ggplot2::scale_y_log10() +
+    ggplot2::scale_x_log10(
+      limits = xlim,
+      breaks = color_rsvp_log_breaks_1_3(xlim),
+      expand = c(0, 0)
+    ) +
+    ggplot2::scale_y_log10(
+      limits = ylim,
+      breaks = color_rsvp_log_breaks_1_3(ylim),
+      expand = c(0, 0)
+    ) +
+    ggplot2::coord_fixed(ratio = 1, xlim = xlim, ylim = ylim, expand = FALSE) +
     ggplot2::annotation_logticks(sides = "lb") +
     ggplot2::labs(
-      subtitle = "Individual RSVP speed vs normalized transparency",
-      x = "Transparency / threshold transparency",
-      y = "RSVP reading speed (word/min)"
+      subtitle = "Individual RSVP speed vs\ntransparency / threshold transparency",
+      x = "Transparency /\nthreshold transparency",
+      y = "RSVP speed (word/min)"
     ) +
     color_rsvp_theme()
+
+  color_rsvp_tag_panel_size(
+    p, ylim = ylim, xlim = xlim, n_legend = n_part
+  )
 }
 
 # 4) Geometric mean speed vs normalized transparency ±SE
@@ -497,6 +706,7 @@ plot_color_speed_normalized_geomean <- function(data_list, summary_list = NULL) 
     dplyr::filter(!is.na(text_color), !is.na(actual_transparency))
   if (nrow(d) == 0) return(NULL)
 
+  n_part <- dplyr::n_distinct(d$participant)
   summary_df <- d %>%
     dplyr::group_by(text_color, actual_transparency) %>%
     dplyr::summarize(
@@ -515,7 +725,17 @@ plot_color_speed_normalized_geomean <- function(data_list, summary_list = NULL) 
 
   if (nrow(summary_df) == 0) return(NULL)
 
-  ggplot2::ggplot(
+  summary_df <- summary_df %>%
+    dplyr::mutate(
+      y_lo = pmax(y - y_se_lower, 1e-3),
+      y_hi = y + y_se_upper
+    )
+  xlim <- color_rsvp_log_limits(summary_df$x)
+  ylim <- color_rsvp_log_limits(
+    summary_df$y_lo, summary_df$y_hi, summary_df$y
+  )
+
+  p <- ggplot2::ggplot(
     summary_df,
     ggplot2::aes(
       x = x,
@@ -525,36 +745,228 @@ plot_color_speed_normalized_geomean <- function(data_list, summary_list = NULL) 
     )
   ) +
     ggplot2::geom_line(linewidth = 0.6) +
-    ggplot2::geom_errorbar(
-      ggplot2::aes(
-        ymin = pmax(y - y_se_lower, 1e-3),
-        ymax = y + y_se_upper
-      ),
-      width = 0,
+    ggplot2::geom_linerange(
+      ggplot2::aes(ymin = y_lo, ymax = y_hi),
       linewidth = 0.55,
       color = "black"
     ) +
     ggplot2::geom_point(size = 3.2) +
+    ggpp::geom_text_npc(
+      data = color_rsvp_n_label(n_part),
+      mapping = ggplot2::aes(npcx = "left", npcy = "top", label = label),
+      inherit.aes = FALSE,
+      size = 5
+    ) +
     ggplot2::scale_color_manual(values = color_rsvp_text_colors, name = "Text color") +
-    ggplot2::scale_x_log10() +
-    ggplot2::scale_y_log10() +
+    ggplot2::scale_x_log10(
+      limits = xlim,
+      breaks = color_rsvp_log_breaks_1_3(xlim),
+      expand = c(0, 0)
+    ) +
+    ggplot2::scale_y_log10(
+      limits = ylim,
+      breaks = color_rsvp_log_breaks_1_3(ylim),
+      expand = c(0, 0)
+    ) +
+    ggplot2::coord_fixed(ratio = 1, xlim = xlim, ylim = ylim, expand = FALSE) +
     ggplot2::annotation_logticks(sides = "lb") +
     ggplot2::labs(
-      subtitle = "Geometric mean RSVP speed vs normalized transparency",
-      x = "Transparency / threshold transparency",
-      y = "RSVP reading speed (word/min)"
+      subtitle = "Geometric mean RSVP speed vs\ntransparency / threshold transparency",
+      x = "Transparency /\nthreshold transparency",
+      y = "RSVP speed (word/min)"
     ) +
     color_rsvp_theme()
+
+  color_rsvp_tag_panel_size(p, ylim = ylim, xlim = xlim)
+}
+
+# Residual threshold = individual / geometric mean (within text color).
+prepare_color_rsvp_residual_threshold <- function(data_list, summary_list = NULL) {
+  empty <- tibble::tibble(
+    participant = character(),
+    text_color = character(),
+    threshold_transparency = numeric(),
+    geomean_threshold = numeric(),
+    residual_threshold = numeric()
+  )
+  d <- extract_color_rsvp_thresholds(data_list, summary_list)
+  if (nrow(d) == 0) return(empty)
+
+  d %>%
+    dplyr::group_by(text_color) %>%
+    dplyr::mutate(
+      geomean_threshold = exp(mean(log(threshold_transparency), na.rm = TRUE)),
+      residual_threshold = threshold_transparency / geomean_threshold
+    ) %>%
+    dplyr::ungroup() %>%
+    dplyr::filter(is.finite(residual_threshold), residual_threshold > 0) %>%
+    dplyr::select(
+      participant, text_color, threshold_transparency,
+      geomean_threshold, residual_threshold
+    )
+}
+
+# Residual speed = individual / geometric mean
+# (within text color × nominal actual transparency).
+prepare_color_rsvp_residual_speed <- function(data_list, summary_list = NULL) {
+  empty <- tibble::tibble(
+    participant = character(),
+    text_color = character(),
+    actual_transparency = numeric(),
+    normalized_transparency = numeric(),
+    wpm = numeric(),
+    geomean_wpm = numeric(),
+    residual_wpm = numeric()
+  )
+  d <- prepare_color_rsvp_normalized_speed(data_list, summary_list)
+  if (nrow(d) == 0) return(empty)
+
+  d %>%
+    dplyr::group_by(text_color, actual_transparency) %>%
+    dplyr::mutate(
+      geomean_wpm = exp(mean(log(wpm), na.rm = TRUE)),
+      residual_wpm = wpm / geomean_wpm
+    ) %>%
+    dplyr::ungroup() %>%
+    dplyr::filter(
+      is.finite(residual_wpm), residual_wpm > 0,
+      is.finite(normalized_transparency), normalized_transparency > 0
+    ) %>%
+    dplyr::select(
+      participant, text_color, actual_transparency,
+      normalized_transparency, wpm, geomean_wpm, residual_wpm
+    )
+}
+
+# 5) Residual threshold transparency vs text color
+plot_color_threshold_residual <- function(data_list, summary_list = NULL) {
+  d <- prepare_color_rsvp_residual_threshold(data_list, summary_list)
+  if (nrow(d) == 0) return(NULL)
+
+  d <- d %>%
+    dplyr::mutate(
+      text_color = factor(text_color, levels = color_rsvp_color_levels)
+    ) %>%
+    dplyr::filter(!is.na(text_color))
+  if (nrow(d) == 0) return(NULL)
+
+  n_part <- dplyr::n_distinct(d$participant)
+  # At least 0.1–1 so 3 cm/decade matches the other color-transparency plots.
+  ylim <- color_rsvp_residual_log_limits(d$residual_threshold)
+
+  p <- ggplot2::ggplot(
+    d,
+    ggplot2::aes(
+      x = text_color,
+      y = residual_threshold,
+      group = participant,
+      shape = participant,
+      color = text_color
+    )
+  ) +
+    ggplot2::geom_hline(yintercept = 1, linetype = "dashed", color = "gray50") +
+    ggplot2::geom_line(color = "gray55", linewidth = 0.4, alpha = 0.8) +
+    ggplot2::geom_point(size = 2.8) +
+    ggpp::geom_text_npc(
+      data = color_rsvp_n_label(n_part),
+      mapping = ggplot2::aes(npcx = "left", npcy = "top", label = label),
+      inherit.aes = FALSE,
+      size = 5
+    ) +
+    ggplot2::scale_color_manual(values = color_rsvp_text_colors, name = "Text color") +
+    color_rsvp_shape_scale(d$participant) +
+    ggplot2::scale_y_log10(
+      limits = ylim,
+      breaks = color_rsvp_log_breaks_1_3(ylim),
+      expand = c(0, 0)
+    ) +
+    ggplot2::annotation_logticks(sides = "l") +
+    ggplot2::labs(
+      subtitle = "Residual transparency vs text color",
+      x = "Text color",
+      y = "Residual transparency"
+    ) +
+    color_rsvp_theme()
+
+  color_rsvp_tag_panel_size(
+    p, ylim = ylim, n_cat_x = 4L, n_legend = n_part
+  )
+}
+
+# 6) Residual reading speed vs normalized transparency
+plot_color_speed_normalized_residual <- function(data_list, summary_list = NULL) {
+  d <- prepare_color_rsvp_residual_speed(data_list, summary_list)
+  if (nrow(d) == 0) return(NULL)
+
+  d <- d %>%
+    dplyr::mutate(
+      text_color = factor(text_color, levels = color_rsvp_color_levels)
+    ) %>%
+    dplyr::filter(!is.na(text_color))
+  if (nrow(d) == 0) return(NULL)
+
+  n_part <- dplyr::n_distinct(d$participant)
+  xlim <- color_rsvp_log_limits(d$normalized_transparency)
+  # At least 0.1–1 so 3 cm/decade matches the other color-transparency plots.
+  ylim <- color_rsvp_residual_log_limits(d$residual_wpm)
+
+  p <- ggplot2::ggplot(
+    d,
+    ggplot2::aes(
+      x = normalized_transparency,
+      y = residual_wpm,
+      color = text_color,
+      shape = participant,
+      group = interaction(participant, text_color)
+    )
+  ) +
+    ggplot2::geom_hline(yintercept = 1, linetype = "dashed", color = "gray50") +
+    ggplot2::geom_line(linewidth = 0.35, alpha = 0.75) +
+    ggplot2::geom_point(size = 2.6) +
+    ggpp::geom_text_npc(
+      data = color_rsvp_n_label(n_part),
+      mapping = ggplot2::aes(npcx = "left", npcy = "top", label = label),
+      inherit.aes = FALSE,
+      size = 5
+    ) +
+    ggplot2::scale_color_manual(values = color_rsvp_text_colors, name = "Text color") +
+    color_rsvp_shape_scale(d$participant) +
+    ggplot2::scale_x_log10(
+      limits = xlim,
+      breaks = color_rsvp_log_breaks_1_3(xlim),
+      expand = c(0, 0)
+    ) +
+    ggplot2::scale_y_log10(
+      limits = ylim,
+      breaks = color_rsvp_log_breaks_1_3(ylim),
+      expand = c(0, 0)
+    ) +
+    ggplot2::coord_fixed(ratio = 1, xlim = xlim, ylim = ylim, expand = FALSE) +
+    ggplot2::annotation_logticks(sides = "lb") +
+    ggplot2::labs(
+      subtitle = "Residual reading speed vs\ntransparency / threshold transparency",
+      x = "Transparency /\nthreshold transparency",
+      y = "Residual reading speed"
+    ) +
+    color_rsvp_theme()
+
+  color_rsvp_tag_panel_size(
+    p, ylim = ylim, xlim = xlim, n_legend = n_part
+  )
 }
 
 plot_color_transparency_plots <- function(data_list, summary_list = NULL) {
   list(
     threshold_individual = plot_color_threshold_individual(data_list, summary_list),
     threshold_geomean = plot_color_threshold_geomean(data_list, summary_list),
+    threshold_residual = plot_color_threshold_residual(data_list, summary_list),
     speed_normalized_individual = plot_color_speed_normalized_individual(
       data_list, summary_list
     ),
     speed_normalized_geomean = plot_color_speed_normalized_geomean(
+      data_list, summary_list
+    ),
+    speed_normalized_residual = plot_color_speed_normalized_residual(
       data_list, summary_list
     )
   )

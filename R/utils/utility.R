@@ -763,6 +763,8 @@ apply_direct_png_theme <- function(plot,
   profile <- match.arg(profile)
   text_scale <- as.numeric(text_scale)[1]
   if (length(text_scale) != 1L || is.na(text_scale) || text_scale <= 0) text_scale <- 1
+  # Captured before ggplot "+" drops plot attributes.
+  is_color_rsvp <- isTRUE(attr(plot, "color_rsvp_plot", exact = TRUE))
   read_axis_scale_attr <- function(plot, name) {
     raw <- attr(plot, name, exact = TRUE)
     if (is.null(raw)) return(1)
@@ -1106,6 +1108,12 @@ apply_direct_png_theme <- function(plot,
         png_plot$layers[[layer_idx]]$geom_params$lineheight <- 0.6
       }
     }
+  }
+
+  # Preserve tag for downstream color-RSVP title/legend layout (do not shrink
+  # legend text — those plots use 2 columns + extra canvas height instead).
+  if (is_color_rsvp) {
+    attr(png_plot, "color_rsvp_plot") <- TRUE
   }
 
   png_plot
