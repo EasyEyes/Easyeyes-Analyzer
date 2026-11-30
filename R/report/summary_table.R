@@ -613,14 +613,7 @@ collect_summary_table_inputs <- function(data_list) {
     }
 
     # --- sessions row (ok assigned later once errors are known) ---
-    experimentCompleteBool <- {
-      val <- df$experimentCompleteBool[[1]]
-      if (is.na(val) || length(val) == 0) {
-        FALSE
-      } else {
-        val
-      }
-    }
+    experimentCompleteBool <- isTRUE(df$experimentCompleteBool[[1]])
     # One session row per file (avoid distinct+cbind recycle warning).
     t <- df %>%
       arrange(`Loudspeaker survey`) %>%
@@ -636,6 +629,7 @@ collect_summary_table_inputs <- function(data_list) {
         participant,
         ProlificSessionID,
         date,
+        attemptEnd,
         deviceType,
         deviceMemoryGB,
         cores,
@@ -1012,6 +1006,7 @@ generate_summary_table <- function(data_list, stairs, pretest, prolific) {
     sessions <- sessions %>%
       mutate(
         ok = dplyr::case_when(
+          experimentCompleteBool ~ emoji("white_check_mark"),
           participant %in% error_participants ~ emoji("x"),
           !experimentCompleteBool ~ emoji("construction"),
           TRUE ~ emoji("white_check_mark")
@@ -1064,6 +1059,7 @@ generate_summary_table <- function(data_list, stairs, pretest, prolific) {
       cameraIsTopCenter,
       QRConnect,
       date,
+      attemptEnd,
       ok,
       unmetNeeds,
       error,
@@ -1126,8 +1122,15 @@ generate_summary_table <- function(data_list, stairs, pretest, prolific) {
     ) %>%
     select(-deviceMemoryGB_preserved) %>%
     rename("GB" = "deviceMemoryGB") %>%
-    mutate(date = parse_pavlovia_date(date)) %>%
-    mutate(date = format(date, "%b %d, %Y, %H:%M:%S"))
+    mutate(across(
+      c(date, attemptEnd),
+      ~ suppressWarnings(parse_pavlovia_date(.x))
+    )) %>%
+    mutate(across(
+      c(date, attemptEnd),
+      ~ format(.x, "%b %d, %Y, %H:%M:%S")
+    )) %>%
+    rename("Attempt end" = "attemptEnd")
 
   summary_df <- summary_df %>%
     mutate(snapshotsLink = ifelse(
@@ -1166,66 +1169,132 @@ empty_summary_datatable <- function() {
   )
 }
 
-# Keep only each Prolific participant's latest session — all rows of that
-# participant's chronologically last color group in the Sessions table. A
-# session can occupy several rows (one per block/condition), so the whole
-# latest session is kept, not just its last row. Rows without a Prolific
-# participant ID (participant unknown) are all kept. Returns df unchanged if
-# any required column is missing — renderDataTable must not crash on
-# unexpected shapes.
-latest_sessions_per_participant <- function(df) {
+# One key per Prolific submission, with a safe per-attempt fallback. The
+# participant+submission pair, never participant alone, joins retries/tabs.
+submission_attempt_key <- function(df) {
+  n <- nrow(df)
+  participant <- if ("Prolific participant ID" %in% names(df)) {
+    trimws(as.character(df$`Prolific participant ID`))
+  } else {
+    rep("", n)
+  }
+  submission <- if ("Prolific session ID" %in% names(df)) {
+    trimws(as.character(df$`Prolific session ID`))
+  } else {
+    rep("", n)
+  }
+  attempt <- if ("Pavlovia session ID" %in% names(df)) {
+    as.character(df$`Pavlovia session ID`)
+  } else {
+    rep("", n)
+  }
+  missing_attempt <- is.na(attempt) | attempt == ""
+  attempt[missing_attempt] <- paste0("row-", which(missing_attempt))
+  linked <- !is.na(participant) & participant != "" &
+    !is.na(submission) & submission != ""
+  ifelse(
+    linked,
+    paste("prolific", participant, submission, sep = ":"),
+    paste("pavlovia", attempt, sep = ":")
+  )
+}
+
+# Select one primary Pavlovia attempt per Prolific submission. Completion
+# always wins; otherwise the attempt with the latest END is primary. Keep all
+# condition rows of that attempt. Unknown IDs stay untouched rather than
+# collapsing unrelated people/files into one group.
+primary_sessions_per_submission <- function(df) {
   required <- c("Prolific participant ID", "date", "Pavlovia session ID")
   if (!all(required %in% names(df))) {
     return(df)
   }
-  # The displayed date ("Jun 01, 2026, 09:00:00") sorts alphabetically by
-  # month, not chronologically, so rank sessions by a parsed date (same
-  # orders as combineProlific's "tried again" logic). Unparseable dates
-  # (e.g. "") sort first, so a dated session always wins as "latest".
-  df <- df %>%
-    dplyr::arrange(`Prolific participant ID`, date, `Pavlovia session ID`) %>%
-    dplyr::mutate(
+  work <- df
+  if (!"Prolific session ID" %in% names(work)) {
+    work$`Prolific session ID` <- NA_character_
+  }
+  work <- work %>%
+    mutate(
       .participant_id = trimws(as.character(`Prolific participant ID`)),
       .unknown_id = is.na(.participant_id) | .participant_id == "",
-      .date_order = suppressWarnings(
-        lubridate::parse_date_time(
-          date,
-          orders = c("b d Y HMS", "ymdHMS", "ymd"),
-          quiet = TRUE
-        )
-      )
-    ) %>%
-    dplyr::arrange(
-      `Prolific participant ID`,
-      !is.na(.date_order),
-      .date_order,
+      .submission_key = submission_attempt_key(work),
+      .date_order = suppressWarnings(lubridate::parse_date_time(
+        date, orders = c("b d Y HMS", "ymdHMS", "ymd"), quiet = TRUE
+      )),
+      .end_order = if ("Attempt end" %in% names(work)) {
+        suppressWarnings(lubridate::parse_date_time(
+          `Attempt end`, orders = c("b d Y HMS", "ymdHMS", "ymd"), quiet = TRUE
+        ))
+      } else {
+        .date_order
+      },
+      .event_order = dplyr::coalesce(.end_order, .date_order),
+      .complete = if ("ok" %in% names(work)) as.character(ok) %in% "✅" else FALSE
+    )
+
+  unknown <- work %>% filter(.unknown_id)
+  primary <- work %>%
+    filter(!.unknown_id) %>%
+    arrange(
+      .submission_key, .complete, !is.na(.event_order), .event_order,
       `Pavlovia session ID`
-    )
-  unknown <- dplyr::filter(df, .unknown_id)
-  # Per participant, the arranged-last row sits in the latest session; keep
-  # every row sharing that session's (date, Pavlovia session ID). %in% is
-  # NA-safe for participants whose dates never parse.
-  known_latest <- df %>%
-    dplyr::filter(!.unknown_id) %>%
-    dplyr::group_by(.participant_id) %>%
-    dplyr::mutate(
-      .latest_date_order = dplyr::last(.date_order),
-      .latest_session = dplyr::last(`Pavlovia session ID`)
     ) %>%
-    dplyr::ungroup() %>%
-    dplyr::filter(
-      .date_order %in% .latest_date_order,
-      `Pavlovia session ID` %in% .latest_session
+    group_by(.submission_key) %>%
+    # %in% is deliberate: unlike ==, it retains NA attempt IDs. The filter
+    # is grouped, so IDs reused by another submission cannot leak across.
+    filter(`Pavlovia session ID` %in% dplyr::last(`Pavlovia session ID`)) %>%
+    ungroup()
+
+  bind_rows(unknown, primary) %>%
+    dplyr::select(any_of(names(df))) %>%
+    arrange(`Prolific participant ID`, date, `Pavlovia session ID`)
+}
+
+# Ungrouped-only display projection. Preserve the historical Analyzer label
+# on non-primary attempts without changing the full summary used by plots or
+# downloads. The primary attempt always retains its real Prolific fields.
+label_non_primary_attempts <- function(df) {
+  required <- c("Prolific status", "Completion code", "Prolific session ID")
+  if (!all(required %in% names(df))) return(df)
+  primary <- primary_sessions_per_submission(df)
+  primary_keys <- unique(paste(
+    submission_attempt_key(primary),
+    as.character(primary$`Pavlovia session ID`),
+    sep = ":"
+  ))
+  attempt_keys <- paste(
+    submission_attempt_key(df),
+    as.character(df$`Pavlovia session ID`),
+    sep = ":"
+  )
+  is_primary <- attempt_keys %in% primary_keys
+  status <- as.character(df$`Prolific status`)
+  has_prolific_status <- !is.na(status) & trimws(status) != ""
+  has_session <- !is.na(df$`Prolific session ID`) &
+    as.character(df$`Prolific session ID`) != ""
+  has_attempt <- !is.na(df$`Pavlovia session ID`) &
+    as.character(df$`Pavlovia session ID`) != ""
+  tried_again <- !is_primary & has_prolific_status & has_session & has_attempt
+  df %>%
+    mutate(
+      `Prolific status` = ifelse(
+        tried_again, "Tried again", `Prolific status`
+      ),
+      `Completion code` = ifelse(
+        tried_again, "Tried again", `Completion code`
+      )
     )
-  dplyr::bind_rows(unknown, known_latest) %>%
-    dplyr::select(
-      -.participant_id,
-      -.unknown_id,
-      -.date_order,
-      -.latest_date_order,
-      -.latest_session
-    ) %>%
-    dplyr::arrange(`Prolific participant ID`, date, `Pavlovia session ID`)
+}
+
+# Backward-compatible latest-per-participant helper for old direct callers.
+# Current Sessions data uses primary_sessions_per_submission() directly.
+latest_sessions_per_participant <- function(df) {
+  if ("Prolific session ID" %in% names(df)) {
+    return(primary_sessions_per_submission(df))
+  }
+  legacy <- df %>%
+    mutate(`Prolific session ID` = "__legacy_per_participant__")
+  primary_sessions_per_submission(legacy) %>%
+    select(-`Prolific session ID`)
 }
 
 render_summary_datatable <- function(dt, prolific_id) {

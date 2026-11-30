@@ -311,15 +311,22 @@ span.warning-has-explanation {
   display: block;
 }
 
-/* "Latest session only" toggle in the Sessions tab */
-.latest-session-toggle .checkbox {
+/* "Group attempts by Prolific session" toggle in the Sessions tab */
+.group-attempts-toggle {
+  margin-top: 6px;
+  text-align: right;
+}
+.group-attempts-toggle .shiny-input-container {
+  margin-left: auto;
+}
+.group-attempts-toggle .checkbox {
   margin: 0;
 }
-.latest-session-toggle .checkbox label {
+.group-attempts-toggle .checkbox label {
   cursor: pointer;
   font-weight: 500;
 }
-.latest-session-toggle .checkbox input[type="checkbox"] {
+.group-attempts-toggle .checkbox input[type="checkbox"] {
   appearance: none;
   -webkit-appearance: none;
   width: 2.4em;
@@ -332,7 +339,7 @@ span.warning-has-explanation {
   outline: none;
   transition: background 0.2s;
 }
-.latest-session-toggle .checkbox input[type="checkbox"]::after {
+.group-attempts-toggle .checkbox input[type="checkbox"]::after {
   content: "";
   position: absolute;
   top: 0.15em;
@@ -344,10 +351,10 @@ span.warning-has-explanation {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
   transition: left 0.2s;
 }
-.latest-session-toggle .checkbox input[type="checkbox"]:checked {
+.group-attempts-toggle .checkbox input[type="checkbox"]:checked {
   background: #28a745;
 }
-.latest-session-toggle .checkbox input[type="checkbox"]:checked::after {
+.group-attempts-toggle .checkbox input[type="checkbox"]:checked::after {
   left: calc(100% - 1.05em);
 }
 

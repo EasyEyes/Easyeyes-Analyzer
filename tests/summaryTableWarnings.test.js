@@ -19,9 +19,11 @@ function loadSummaryTable(jQuery) {
   return window;
 }
 
-function warningClickHarness(raw, headers = {}) {
+function warningClickHarness(raw, headers = {}, searchValue = "") {
   const handlers = {};
   const drawHandlers = {};
+  const searchCalls = [];
+  let drawCount = 0;
   const modal = { title: "", body: "", shown: false };
   const child = { html: "", shown: false };
   const cells = Array.from({ length: 42 }, (_, column) => ({
@@ -76,6 +78,7 @@ function warningClickHarness(raw, headers = {}) {
       on: () => {},
       attr: () => {},
       keyup: () => {},
+      val: () => searchValue,
       closest: () => ({}),
     };
   }
@@ -117,6 +120,14 @@ function warningClickHarness(raw, headers = {}) {
     },
     row: () => ({ data: () => rowData, child: childApi }),
     cell: (td) => ({ index: () => ({ column: td.__column }) }),
+    search: (value) => {
+      searchCalls.push(value);
+      return table;
+    },
+    draw: () => {
+      drawCount += 1;
+      return table;
+    },
   };
   const window = loadSummaryTable($);
   window.initSummaryTableCallbacks(table);
@@ -124,7 +135,18 @@ function warningClickHarness(raw, headers = {}) {
   const redraw = () => {
     for (const fn of drawHandlers["draw.dt"] || []) fn();
   };
-  return { handlers, drawHandlers, redraw, modal, child, cells, rowData, window };
+  return {
+    handlers,
+    drawHandlers,
+    redraw,
+    modal,
+    child,
+    cells,
+    rowData,
+    window,
+    searchCalls,
+    drawCount: () => drawCount,
+  };
 }
 
 test("warning cells are underlined only when a Sheet explanation matches", () => {
@@ -427,6 +449,34 @@ test("versioned RC fixture renders as a pending Camera attempt", () => {
   assert.match(display, /pending: permission/);
   assert.equal(attempt.version, 1);
   assert.equal(attempt.cameras[0].name, "HP True Vision FHD Camera");
+});
+
+test("Existing external search is reapplied when the Sessions table initializes", () => {
+  const h = warningClickHarness("", {}, "6acf76");
+  assert.deepEqual(h.searchCalls, ["6acf76"]);
+  assert.equal(h.drawCount(), 1);
+});
+
+test("Sessions grouping checkbox defaults ON and is right aligned", () => {
+  const server = read("server.R");
+  const ui = read("R/ui/session.R");
+  const css = read("www/ui.css");
+  assert.match(server, /if \(isTRUE\(input\$groupByProlificSession\)\)/);
+  assert.match(server, /primary_sessions_per_submission\(summary\)/);
+  assert.match(server, /label_non_primary_attempts\(summary\)/);
+  assert.match(server, /write.xlsx\(label_non_primary_attempts\(summary_table\(\)\)/);
+  assert.match(server, /data = label_non_primary_attempts\(summary_table\(\)\)/);
+  assert.match(server, /instruction = instruction_export/);
+  const report = read("dev/reports/error_report.Rmd");
+  assert.match(report, /params\$instruction/);
+  assert.doesNotMatch(report, /`r instruction`/);
+  assert.match(ui, /"groupByProlificSession"/);
+  assert.match(ui, /"Group attempts by Prolific session"/);
+  assert.match(ui, /value = TRUE/);
+  assert.match(ui, /class = "group-attempts-toggle"/);
+  assert.match(css, /\.group-attempts-toggle\s*\{[^}]*text-align:\s*right;/);
+  assert.match(css, /\.group-attempts-toggle \.shiny-input-container\s*\{[^}]*margin-left:\s*auto;/);
+  assert.doesNotMatch(server, /input\$showAllAttempts/);
 });
 
 test("R camera aggregation takes the latest snapshot and appends one column", () => {

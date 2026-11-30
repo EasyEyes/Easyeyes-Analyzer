@@ -1,0 +1,113 @@
+# Run: Rscript tests/primarySessionsPerSubmission.test.R
+suppressPackageStartupMessages(library(dplyr))
+source("R/report/summary_table.R")
+
+# Completion wins even when another tab has later first AND last events.
+df <- tibble(
+  `Prolific participant ID` = "P1",
+  `Prolific session ID` = "S1",
+  `Pavlovia session ID` = c("complete", "later-empty"),
+  date = c("Nov 30, 2026, 12:59:05", "Nov 30, 2026, 14:35:27"),
+  `Attempt end` = c("Nov 30, 2026, 14:34:49", "Nov 30, 2026, 14:35:40"),
+  ok = factor(c("✅", "❌"), levels = c("❌", "🚧", "✅"))
+)
+out <- primary_sessions_per_submission(df)
+stopifnot(nrow(out) == 1L, out$`Pavlovia session ID` == "complete")
+
+# A participant's genuinely separate Prolific submissions remain separate.
+df_submissions <- bind_rows(
+  df,
+  df %>% mutate(`Prolific session ID` = "S2")
+)
+out_submissions <- primary_sessions_per_submission(df_submissions)
+stopifnot(
+  nrow(out_submissions) == 2L,
+  setequal(out_submissions$`Prolific session ID`, c("S1", "S2")),
+  all(out_submissions$`Pavlovia session ID` == "complete")
+)
+
+# Without a completion, latest END (not first event) selects the attempt.
+df_latest <- df %>%
+  mutate(
+    ok = factor("❌", levels = c("❌", "🚧", "✅")),
+    `Pavlovia session ID` = c("older", "newer"),
+    date = c("Nov 30, 2026, 12:00:00", "Nov 30, 2026, 12:01:00"),
+    `Attempt end` = c("Nov 30, 2026, 12:30:00", "Nov 30, 2026, 12:31:00")
+  )
+stopifnot(
+  primary_sessions_per_submission(df_latest)$`Pavlovia session ID` == "newer"
+)
+
+# Keep every condition row belonging to the primary attempt.
+df_conditions <- bind_rows(
+  df %>% slice(1L),
+  df %>% slice(1L) %>% mutate(condition = "second"),
+  df %>% slice(2L)
+)
+out_conditions <- primary_sessions_per_submission(df_conditions)
+stopifnot(nrow(out_conditions) == 2L, all(out_conditions$`Pavlovia session ID` == "complete"))
+
+# Missing Prolific session IDs must not collapse independent Pavlovia files.
+df_unlinked <- df %>%
+  mutate(`Prolific session ID` = c("", NA_character_))
+stopifnot(nrow(primary_sessions_per_submission(df_unlinked)) == 2L)
+
+# Unknown participant IDs likewise retain every attempt.
+df_unknown <- df %>% mutate(`Prolific participant ID` = c("", NA_character_))
+stopifnot(nrow(primary_sessions_per_submission(df_unknown)) == 2L)
+
+# A missing session-ID column is also per-attempt, never per-participant.
+df_no_session_column <- df %>% select(-`Prolific session ID`)
+stopifnot(nrow(primary_sessions_per_submission(df_no_session_column)) == 2L)
+
+# Pavlovia IDs can be reused across submissions. Selection in one submission
+# must never pull a non-primary row out of another submission with the same ID.
+df_reused_ids <- tibble(
+  `Prolific participant ID` = "P1",
+  `Prolific session ID` = c("S1", "S1", "S2", "S2"),
+  `Pavlovia session ID` = rep(c("shared-a", "shared-b"), times = 2),
+  date = rep(c(
+    "Nov 30, 2026, 12:00:00", "Nov 30, 2026, 12:01:00"
+  ), times = 2),
+  `Attempt end` = rep(c(
+    "Nov 30, 2026, 12:30:00", "Nov 30, 2026, 12:31:00"
+  ), times = 2),
+  ok = c("✅", "❌", "❌", "❌")
+)
+out_reused <- primary_sessions_per_submission(df_reused_ids)
+stopifnot(
+  nrow(out_reused) == 2L,
+  out_reused$`Pavlovia session ID`[out_reused$`Prolific session ID` == "S1"] == "shared-a",
+  out_reused$`Pavlovia session ID`[out_reused$`Prolific session ID` == "S2"] == "shared-b"
+)
+
+# Missing Pavlovia IDs are uncertain, not disposable. Never drop their rows.
+df_missing_pavlovia <- df %>%
+  mutate(`Pavlovia session ID` = NA_character_)
+stopifnot(nrow(primary_sessions_per_submission(df_missing_pavlovia)) == 2L)
+
+# Ungrouped display preserves the historical Analyzer marker on non-primary
+# attempts, but never on the completed/primary attempt.
+df_labeled <- df %>%
+  mutate(`Prolific status` = "APPROVED", `Completion code` = "772")
+out_labeled <- label_non_primary_attempts(df_labeled)
+stopifnot(
+  out_labeled$`Prolific status`[out_labeled$`Pavlovia session ID` == "complete"] == "APPROVED",
+  out_labeled$`Completion code`[out_labeled$`Pavlovia session ID` == "complete"] == "772",
+  out_labeled$`Prolific status`[out_labeled$`Pavlovia session ID` == "later-empty"] == "Tried again",
+  out_labeled$`Completion code`[out_labeled$`Pavlovia session ID` == "later-empty"] == "Tried again",
+  # The underlying summary remains untouched: this is a display projection.
+  all(df_labeled$`Prolific status` == "APPROVED"),
+  all(df_labeled$`Completion code` == "772")
+)
+
+# No Prolific report/status means no invented retry label.
+df_no_prolific <- df %>%
+  mutate(`Prolific status` = " ", `Completion code` = NA_character_)
+out_no_prolific <- label_non_primary_attempts(df_no_prolific)
+stopifnot(
+  all(out_no_prolific$`Prolific status` == " "),
+  all(is.na(out_no_prolific$`Completion code`))
+)
+
+cat("primarySessionsPerSubmission tests passed\n")

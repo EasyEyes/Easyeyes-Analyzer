@@ -750,5 +750,10 @@
     $("#search").keyup(function () {
       table.search($(this).val()).draw();
     });
+
+    // Shiny replaces the DataTable when grouping changes. Preserve the
+    // external input's existing filter instead of showing an unfiltered table.
+    var initialSearch = $("#search").val();
+    if (initialSearch) table.search(initialSearch).draw();
   };
 })(window, window.jQuery);
