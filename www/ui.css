@@ -267,7 +267,11 @@ span.warning-has-explanation {
   overflow-x: visible;
 }
 .plots-flex-cell {
+  /* Lock two-per-row even when the PNG is narrow (e.g. 3 cm/decade panels).
+     flex-basis:auto + short images previously allowed 3+ per row. */
+  flex: 0 0 50%;
   width: 50%;
+  max-width: 50%;
   box-sizing: border-box;
   padding: 0 4px 12px 4px;
   vertical-align: top;
@@ -277,7 +281,7 @@ span.warning-has-explanation {
    Do not use :has(.marker) — Shiny keeps hidden conditionalPanel nodes in
    the DOM, which made every flex plot full-width. */
 .plots-flex-cell.plots-flex-cell-full {
-  flex: 1 1 100%;
+  flex: 0 0 100%;
   width: 100%;
   max-width: 100%;
   /* min-width:0 keeps the cell at the page width so the wide image

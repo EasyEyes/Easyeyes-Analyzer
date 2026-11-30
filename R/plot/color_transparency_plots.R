@@ -2,14 +2,19 @@
 # Confirmed mapping (Denis, 2026-11):
 #   Block 16: QUEST thresholdParameter=fontTransparency → threshold = 10^questMean
 #   Blocks 17 / 18 / 19: speed at fontTransparency 1.0 / 0.22 / 0.05
-#   Color from conditionName (Black / Red / Green / Blue)
+#   Color from conditionName (Black / Red / Green / Blue / White)
 #   Normalized transparency = actual / threshold (linear)
+# Multi-archive (e.g. ColorRsvp17 + ColorRsvp21, same people): geometric mean
+# per Prolific ID × color (× actual transparency for speed). White is new in
+# later runs → usually one session only.
 
 color_rsvp_text_colors <- c(
   Black = "#000000",
   Red = "#E41A1C",
   Green = "#4DAF4A",
-  Blue = "#377EB8"
+  Blue = "#377EB8",
+  # Pure #FFFFFF is invisible on white; mid-gray so White still reads in the legend.
+  White = "#9E9E9E"
 )
 
 color_rsvp_color_levels <- names(color_rsvp_text_colors)
@@ -22,11 +27,79 @@ color_rsvp_participant_shapes <- c(
 parse_color_rsvp_text_color <- function(condition_name) {
   nm <- as.character(condition_name)
   out <- rep(NA_character_, length(nm))
+  # White before other colors so names like "WhiteRed…" (unlikely) stay White.
+  out[grepl("white", nm, ignore.case = TRUE)] <- "White"
   out[grepl("black", nm, ignore.case = TRUE)] <- "Black"
   out[grepl("red", nm, ignore.case = TRUE)] <- "Red"
   out[grepl("green", nm, ignore.case = TRUE)] <- "Green"
   out[grepl("blue", nm, ignore.case = TRUE)] <- "Blue"
   out
+}
+
+# Stable ID across retests (nicknames change between ColorRsvp17 and 21).
+color_rsvp_prolific_id_from_df <- function(df, ends = NULL) {
+  cols <- c(
+    "ProlificParticipantID", "prolificParticipantID",
+    "Prolific ID", "prolific_id"
+  )
+  for (col in cols) {
+    for (src in list(ends, df)) {
+      if (is.null(src) || !is.data.frame(src) || !col %in% names(src)) next
+      vals <- trimws(as.character(src[[col]]))
+      vals <- vals[
+        !is.na(vals) & nzchar(vals) &
+          !tolower(vals) %in% c("undefined", "na", "null", "none")
+      ]
+      if (length(vals) >= 1) return(vals[[1]])
+    }
+  }
+  NA_character_
+}
+
+# Geo-mean repeated sessions for the same person × condition.
+# Matching key: Prolific ID when present, else Pavlovia nickname.
+color_rsvp_geomean_across_sessions <- function(d,
+                                                 value_col,
+                                                 group_cols,
+                                                 extra_keep = character()) {
+  if (is.null(d) || nrow(d) == 0) return(d)
+  if (!value_col %in% names(d)) return(d)
+  need <- c("participant", group_cols, value_col)
+  if (!all(need %in% names(d))) return(d)
+
+  d <- d %>%
+    dplyr::mutate(
+      prolific_id = if ("prolific_id" %in% names(.)) {
+        as.character(prolific_id)
+      } else {
+        NA_character_
+      },
+      session_key = dplyr::if_else(
+        !is.na(prolific_id) & nzchar(trimws(prolific_id)),
+        trimws(prolific_id),
+        as.character(participant)
+      )
+    )
+
+  keep_extra <- intersect(extra_keep, names(d))
+  value_sym <- rlang::sym(value_col)
+  d %>%
+    dplyr::group_by(session_key, dplyr::across(dplyr::all_of(group_cols))) %>%
+    dplyr::summarize(
+      participant = sort(unique(as.character(participant)))[[1]],
+      prolific_id = {
+        ids <- unique(prolific_id[!is.na(prolific_id) & nzchar(prolific_id)])
+        if (length(ids) >= 1) ids[[1]] else NA_character_
+      },
+      !!value_sym := exp(mean(log(!!value_sym), na.rm = TRUE)),
+      dplyr::across(
+        dplyr::all_of(keep_extra),
+        ~ dplyr::first(.x)
+      ),
+      n_sessions = dplyr::n(),
+      .groups = "drop"
+    ) %>%
+    dplyr::select(-session_key)
 }
 
 parse_color_rsvp_actual_transparency <- function(condition_name,
@@ -157,10 +230,12 @@ color_rsvp_session_quest_ends <- function(df, sm = NULL) {
 extract_color_rsvp_thresholds <- function(data_list, summary_list = NULL) {
   empty <- tibble::tibble(
     participant = character(),
+    prolific_id = character(),
     text_color = character(),
     threshold_transparency = numeric(),
     block = integer(),
-    conditionName = character()
+    conditionName = character(),
+    n_sessions = integer()
   )
   if (length(data_list) == 0) return(empty)
 
@@ -186,6 +261,7 @@ extract_color_rsvp_thresholds <- function(data_list, summary_list = NULL) {
         pid <- trimws(as.character(df$participant[which(!is.na(df$participant) & nzchar(as.character(df$participant)))[1]]))
       }
     }
+    prolific_id <- color_rsvp_prolific_id_from_df(df, ends)
 
     ends %>%
       dplyr::filter(
@@ -202,6 +278,7 @@ extract_color_rsvp_thresholds <- function(data_list, summary_list = NULL) {
           dplyr::na_if(trimws(as.character(participant)), ""),
           pid
         ),
+        prolific_id = prolific_id,
         threshold_transparency = 10^questMeanAtEndOfTrialsLoop
       ) %>%
       dplyr::filter(
@@ -210,7 +287,7 @@ extract_color_rsvp_thresholds <- function(data_list, summary_list = NULL) {
         !is.na(participant),
         nzchar(participant)
       ) %>%
-      dplyr::group_by(participant, text_color) %>%
+      dplyr::group_by(participant, prolific_id, text_color) %>%
       dplyr::summarize(
         threshold_transparency = exp(mean(log(threshold_transparency), na.rm = TRUE)),
         block = dplyr::first(block),
@@ -219,18 +296,29 @@ extract_color_rsvp_thresholds <- function(data_list, summary_list = NULL) {
       )
   }) %>%
     {
-      if (nrow(.) == 0) empty else .
+      if (nrow(.) == 0) {
+        empty
+      } else {
+        color_rsvp_geomean_across_sessions(
+          .,
+          value_col = "threshold_transparency",
+          group_cols = "text_color",
+          extra_keep = c("block", "conditionName")
+        )
+      }
     }
 }
 
 extract_color_rsvp_speeds <- function(data_list, summary_list = NULL) {
   empty <- tibble::tibble(
     participant = character(),
+    prolific_id = character(),
     text_color = character(),
     actual_transparency = numeric(),
     wpm = numeric(),
     block = integer(),
-    conditionName = character()
+    conditionName = character(),
+    n_sessions = integer()
   )
   if (length(data_list) == 0) return(empty)
 
@@ -248,6 +336,7 @@ extract_color_rsvp_speeds <- function(data_list, summary_list = NULL) {
     if ((is.na(pid) || !nzchar(pid)) && is.data.frame(df) && "participant" %in% names(df)) {
       pid <- trimws(as.character(df$participant[which(!is.na(df$participant) & nzchar(as.character(df$participant)))[1]]))
     }
+    prolific_id <- color_rsvp_prolific_id_from_df(df, ends)
 
     ends %>%
       dplyr::mutate(
@@ -255,6 +344,7 @@ extract_color_rsvp_speeds <- function(data_list, summary_list = NULL) {
           dplyr::na_if(trimws(as.character(participant)), ""),
           pid
         ),
+        prolific_id = prolific_id,
         actual_transparency = parse_color_rsvp_actual_transparency(
           conditionName, fontTransparency, block
         ),
@@ -275,7 +365,7 @@ extract_color_rsvp_speeds <- function(data_list, summary_list = NULL) {
         is.finite(wpm), wpm > 0,
         !is.na(participant), nzchar(participant)
       ) %>%
-      dplyr::group_by(participant, text_color, actual_transparency) %>%
+      dplyr::group_by(participant, prolific_id, text_color, actual_transparency) %>%
       dplyr::summarize(
         wpm = exp(mean(log(wpm), na.rm = TRUE)),
         block = dplyr::first(block),
@@ -284,7 +374,16 @@ extract_color_rsvp_speeds <- function(data_list, summary_list = NULL) {
       )
   }) %>%
     {
-      if (nrow(.) == 0) empty else .
+      if (nrow(.) == 0) {
+        empty
+      } else {
+        color_rsvp_geomean_across_sessions(
+          .,
+          value_col = "wpm",
+          group_cols = c("text_color", "actual_transparency"),
+          extra_keep = c("block", "conditionName")
+        )
+      }
     }
 }
 
@@ -329,10 +428,21 @@ color_rsvp_participant_legend_ncol <- function(n) {
   2L
 }
 
-# Inches per legend column for ~20-char IDs at normal PNG legend text (~20pt).
-color_rsvp_legend_col_width_in <- 4.0
+# Inches per legend column for ~20-char IDs at screen legend text (~10pt).
+color_rsvp_legend_col_width_in <- 3.6
 # Inches per legend row at that text size (key + label + spacing).
-color_rsvp_legend_row_height_in <- 0.52
+color_rsvp_legend_row_height_in <- 0.28
+# Extra right padding so the 2nd legend column is not clipped.
+color_rsvp_legend_right_pad_in <- 0.55
+
+color_rsvp_scale_color <- function() {
+  ggplot2::scale_color_manual(
+    values = color_rsvp_text_colors,
+    breaks = color_rsvp_color_levels,
+    drop = FALSE,
+    name = "Text color"
+  )
+}
 
 color_rsvp_shape_scale <- function(participants) {
   participants <- sort(unique(as.character(participants)))
@@ -346,16 +456,13 @@ color_rsvp_shape_scale <- function(participants) {
     name = NULL,
     guide = ggplot2::guide_legend(
       ncol = color_rsvp_participant_legend_ncol(n),
-      override.aes = list(size = 2.4, colour = "black", alpha = 1)
+      override.aes = list(size = 1.8, colour = "black", alpha = 1)
     )
   )
 }
 
 # 3 cm per log decade (factor of 10), converted to inches for Plots PNG sizing.
 color_rsvp_in_per_log_decade <- 3 / 2.54
-
-color_rsvp_threshold_breaks <- c(0.01, 0.02, 0.04, 0.10, 0.20)
-color_rsvp_threshold_break_labels <- c("0.01", "0.02", "0.04", "0.10", "0.20")
 
 color_rsvp_log_limits <- function(..., pad_frac = 0.08, min_span = 0.5) {
   vals <- unlist(list(...), use.names = FALSE)
@@ -372,9 +479,7 @@ color_rsvp_log_limits <- function(..., pad_frac = 0.08, min_span = 0.5) {
   10^c(r[1] - pad, r[2] + pad)
 }
 
-# Residuals cluster near 1, so auto limits span << 1 decade and 3 cm/decade
-# sizing collapses under the participant legend. Force at least [0.1, 1]
-# (one decade); expand if data fall outside.
+# Residuals cluster near 1; force at least [0.1, 1] (one decade = 3 cm).
 color_rsvp_residual_log_limits <- function(..., floor = 0.1, ceiling = 1) {
   vals <- unlist(list(...), use.names = FALSE)
   vals <- suppressWarnings(as.numeric(vals))
@@ -385,10 +490,10 @@ color_rsvp_residual_log_limits <- function(..., floor = 0.1, ceiling = 1) {
     lo <- min(lo, min(vals))
     hi <- max(hi, max(vals))
   }
-  # Tiny pad so points at the forced edges are not clipped.
   color_rsvp_log_limits(lo, hi, 1, pad_frac = 0.04, min_span = 1)
 }
 
+# Tick marks at …, 1, 3, 10, 30, … on every log axis.
 color_rsvp_log_breaks_1_3 <- function(lims) {
   lims <- lims[is.finite(lims) & lims > 0]
   if (length(lims) == 0) return(numeric())
@@ -398,10 +503,140 @@ color_rsvp_log_breaks_1_3 <- function(lims) {
   sort(unique(br[br >= min(lims) * 0.999 & br <= max(lims) * 1.001]))
 }
 
-# Tag PNG canvas so each log decade is ~3 cm in the panel (plus chrome).
-# `n_legend` reserves vertical + horizontal space for the top participant
-# shape legend (long prolific IDs). Width floors at 7 in; grows only as
-# needed so legend columns are not clipped.
+color_rsvp_log_break_labels <- function(br) {
+  br <- suppressWarnings(as.numeric(br))
+  vapply(br, function(v) {
+    if (!is.finite(v) || v <= 0) return("")
+    if (v >= 1 && abs(v - round(v)) < 1e-8) {
+      return(format(as.integer(round(v)), scientific = FALSE, trim = TRUE))
+    }
+    format(v, scientific = FALSE, trim = TRUE, drop0trailing = TRUE)
+  }, character(1))
+}
+
+# Absolute log-axis scale: force the panel to exactly 3 cm per decade, then
+# let legends/titles add chrome around it (via plots_fit_to_content).
+# Top legends live in the panel column; a narrow 3 cm panel would clip the
+# 2-column participant legend. Insert a spacer to the right of the panel and
+# extend the top guide (and title) to span panel + spacer.
+color_rsvp_fit_panel_to_3cm <- function(plot, dpi = 200) {
+  panel_w <- attr(plot, "color_rsvp_panel_w_in", exact = TRUE)
+  panel_h <- attr(plot, "color_rsvp_panel_h_in", exact = TRUE)
+  if (!is.numeric(panel_w) || length(panel_w) < 1 || !is.finite(panel_w[1]) ||
+        panel_w[1] <= 0 ||
+        !is.numeric(panel_h) || length(panel_h) < 1 || !is.finite(panel_h[1]) ||
+        panel_h[1] <= 0) {
+    return(NULL)
+  }
+  panel_w <- as.numeric(panel_w[1])
+  panel_h <- as.numeric(panel_h[1])
+  min_w <- attr(plot, "color_rsvp_min_width_in", exact = TRUE)
+  min_w <- if (is.numeric(min_w) && length(min_w) >= 1 && is.finite(min_w[1])) {
+    as.numeric(min_w[1])
+  } else {
+    0
+  }
+
+  # Wide device so guide text gets its natural (unclipped) size.
+  tf <- tempfile(fileext = ".png")
+  grDevices::png(tf, width = 20, height = 20, units = "in", res = 72)
+  g <- tryCatch(
+    ggplot2::ggplotGrob(plot),
+    error = function(e) NULL,
+    finally = {
+      try(grDevices::dev.off(), silent = TRUE)
+      unlink(tf)
+    }
+  )
+  if (is.null(g)) {
+    return(NULL)
+  }
+
+  panel_rows <- which(g$layout$name == "panel")
+  if (length(panel_rows) < 1) {
+    return(NULL)
+  }
+  # Single-panel plots (all color-RSVP figures).
+  pr <- g$layout[panel_rows[1], , drop = FALSE]
+  panel_col <- as.integer(pr$l)
+  g$widths[[panel_col]] <- grid::unit(panel_w, "in")
+  g$heights[[pr$t]] <- grid::unit(panel_h, "in")
+
+  guide_top <- which(g$layout$name == "guide-box-top")
+  guide_w <- 0
+  if (length(guide_top) >= 1) {
+    g$layout$clip[guide_top] <- "off"
+    gb <- g$grobs[[guide_top[[1]]]]
+    gw <- if (inherits(gb, "gtable")) {
+      tryCatch(
+        grid::convertWidth(sum(gb$widths), "in", valueOnly = TRUE),
+        error = function(e) NA_real_
+      )
+    } else {
+      tryCatch(
+        grid::convertWidth(grid::grobWidth(gb), "in", valueOnly = TRUE),
+        error = function(e) NA_real_
+      )
+    }
+    if (is.numeric(gw) && length(gw) >= 1 && is.finite(gw[1]) && gw[1] > 0) {
+      guide_w <- as.numeric(gw[1])
+    }
+  }
+
+  width_in <- grid::convertWidth(sum(g$widths), "in", valueOnly = TRUE)
+  height_in <- grid::convertHeight(sum(g$heights), "in", valueOnly = TRUE)
+  if (!is.finite(width_in) || width_in <= 0 ||
+        !is.finite(height_in) || height_in <= 0) {
+    return(NULL)
+  }
+
+  # Width currently available to the top guide (usually just the panel col).
+  span_w <- panel_w
+  if (length(guide_top) >= 1) {
+    span_cols <- seq.int(g$layout$l[guide_top[[1]]], g$layout$r[guide_top[[1]]])
+    span_cols <- span_cols[span_cols >= 1L & span_cols <= length(g$widths)]
+    if (length(span_cols) >= 1) {
+      sw <- tryCatch(
+        grid::convertWidth(sum(g$widths[span_cols]), "in", valueOnly = TRUE),
+        error = function(e) NA_real_
+      )
+      if (is.numeric(sw) && length(sw) >= 1 && is.finite(sw[1]) && sw[1] > 0) {
+        span_w <- as.numeric(sw[1])
+      }
+    }
+  }
+
+  need_for_guide <- max(guide_w, 0) + color_rsvp_legend_right_pad_in
+  pad <- max(0, need_for_guide - span_w)
+  # Also honor the precomputed min canvas width.
+  pad <- max(pad, min_w - width_in)
+
+  if (is.finite(pad) && pad > 0.02) {
+    if (length(guide_top) >= 1) {
+      # Keep panel at exactly panel_w; add spacer to its right for the legend.
+      g <- gtable::gtable_add_cols(g, grid::unit(pad, "in"), pos = panel_col)
+      for (nm in c("guide-box-top", "title", "subtitle", "caption")) {
+        idx <- which(g$layout$name == nm)
+        if (length(idx) >= 1) {
+          g$layout$clip[idx] <- "off"
+          g$layout$r[idx] <- pmax(g$layout$r[idx], panel_col + 1L)
+        }
+      }
+    } else {
+      g <- gtable::gtable_add_cols(g, grid::unit(pad, "in"), pos = -1)
+    }
+    width_in <- width_in + pad
+  }
+
+  list(
+    plot = g,
+    width_in = width_in,
+    height_in = height_in
+  )
+}
+
+# Tag panel target size (3 cm/decade on every log axis) + fit hook.
+# Discrete-x plots only constrain the log y axis; panel width is categorical.
 color_rsvp_tag_panel_size <- function(p,
                                       ylim,
                                       xlim = NULL,
@@ -418,14 +653,13 @@ color_rsvp_tag_panel_size <- function(p,
     x_span <- if (length(xlim) >= 2) diff(range(log10(xlim))) else y_span
     panel_w <- max(x_span, 0.5) * color_rsvp_in_per_log_decade
   } else {
-    # Discrete x (4 colors): keep panel width comparable to height.
     n_cat_x <- if (is.null(n_cat_x)) 4L else as.integer(n_cat_x)
-    panel_w <- max(n_cat_x * (1.4 / 2.54), panel_h * 0.9)
+    # Categorical x: readable width; y alone carries the 3 cm/decade rule.
+    panel_w <- max(n_cat_x * (1.6 / 2.54), panel_h * 0.85)
   }
   n_legend <- max(0L, as.integer(n_legend)[1])
   legend_ncol <- color_rsvp_participant_legend_ncol(n_legend)
-  # Participant legend on top (2 cols) + text-color legend row.
-  # Grow height with row count so names stay at normal font size.
+  # Rough chrome estimate for initial display attrs; fit hook measures exactly.
   legend_h <- if (n_legend > 0) {
     n_rows <- ceiling(n_legend / legend_ncol)
     1.1 + n_rows * color_rsvp_legend_row_height_in
@@ -433,14 +667,37 @@ color_rsvp_tag_panel_size <- function(p,
     0.35
   }
   legend_w <- if (n_legend > 0) {
-    legend_ncol * color_rsvp_legend_col_width_in + 0.5
+    legend_ncol * color_rsvp_legend_col_width_in + 0.8
   } else {
     0
   }
-  # Width fits 2 long-ID columns; height grows with legend rows.
+
+  attr(p, "color_rsvp_panel_w_in") <- panel_w
+  attr(p, "color_rsvp_panel_h_in") <- panel_h
+  # Floor for fit-hook padding so 2-col prolific-ID legends are not clipped.
+  attr(p, "color_rsvp_min_width_in") <- max(panel_w + margin_w_in, legend_w, 7)
+  attr(p, "plots_fit_to_content") <- color_rsvp_fit_panel_to_3cm
   attr(p, "plots_display_width_in") <- max(panel_w + margin_w_in, 7, legend_w)
   attr(p, "plots_display_height_in") <- panel_h + margin_h_in + legend_h
   color_rsvp_tag_plot(p)
+}
+
+# Re-attach sizing attrs after ggplot "+" drops them.
+color_rsvp_restore_size_attrs <- function(from, to) {
+  if (is.null(to) || is.null(from)) return(to)
+  for (nm in c(
+    "color_rsvp_plot",
+    "color_rsvp_panel_w_in",
+    "color_rsvp_panel_h_in",
+    "color_rsvp_min_width_in",
+    "plots_fit_to_content",
+    "plots_display_width_in",
+    "plots_display_height_in"
+  )) {
+    v <- attr(from, nm, exact = TRUE)
+    if (!is.null(v)) attr(to, nm) <- v
+  }
+  to
 }
 
 # Mark color-transparency plots so render can re-apply title offsets
@@ -473,8 +730,10 @@ color_rsvp_title_offset_theme <- function() {
     axis.title.x = ggplot2::element_text(
       margin = ggplot2::margin(t = 6)
     ),
+    legend.margin = ggplot2::margin(t = 0, r = 8, b = 4, l = 0),
+    legend.box.margin = ggplot2::margin(t = 0, r = 6, b = 2, l = 0),
     plot.margin = ggplot2::margin(
-      t = 0.15, r = 0.45, b = 0.15, l = 0.2, unit = "inch"
+      t = 0.15, r = 0.65, b = 0.15, l = 0.2, unit = "inch"
     )
   )
 }
@@ -530,12 +789,12 @@ plot_color_threshold_individual <- function(data_list, summary_list = NULL) {
       inherit.aes = FALSE,
       size = 5
     ) +
-    ggplot2::scale_color_manual(values = color_rsvp_text_colors, name = "Text color") +
+    color_rsvp_scale_color() +
     color_rsvp_shape_scale(d$participant) +
     ggplot2::scale_y_log10(
       limits = ylim,
-      breaks = color_rsvp_threshold_breaks,
-      labels = color_rsvp_threshold_break_labels,
+      breaks = color_rsvp_log_breaks_1_3(ylim),
+      labels = color_rsvp_log_break_labels,
       expand = c(0, 0)
     ) +
     ggplot2::annotation_logticks(sides = "l") +
@@ -547,7 +806,7 @@ plot_color_threshold_individual <- function(data_list, summary_list = NULL) {
     color_rsvp_theme()
 
   color_rsvp_tag_panel_size(
-    p, ylim = ylim, n_cat_x = 4L, n_legend = n_part
+    p, ylim = ylim, n_cat_x = length(color_rsvp_color_levels), n_legend = n_part
   )
 }
 
@@ -611,11 +870,11 @@ plot_color_threshold_geomean <- function(data_list, summary_list = NULL) {
       inherit.aes = FALSE,
       size = 5
     ) +
-    ggplot2::scale_color_manual(values = color_rsvp_text_colors, name = "Text color") +
+    color_rsvp_scale_color() +
     ggplot2::scale_y_log10(
       limits = ylim,
-      breaks = color_rsvp_threshold_breaks,
-      labels = color_rsvp_threshold_break_labels,
+      breaks = color_rsvp_log_breaks_1_3(ylim),
+      labels = color_rsvp_log_break_labels,
       expand = c(0, 0)
     ) +
     ggplot2::annotation_logticks(sides = "l") +
@@ -626,7 +885,7 @@ plot_color_threshold_geomean <- function(data_list, summary_list = NULL) {
     ) +
     color_rsvp_theme()
 
-  color_rsvp_tag_panel_size(p, ylim = ylim, n_cat_x = 4L)
+  color_rsvp_tag_panel_size(p, ylim = ylim, n_cat_x = length(color_rsvp_color_levels))
 }
 
 # 3) Individual speed vs normalized transparency
@@ -663,16 +922,18 @@ plot_color_speed_normalized_individual <- function(data_list, summary_list = NUL
       inherit.aes = FALSE,
       size = 5
     ) +
-    ggplot2::scale_color_manual(values = color_rsvp_text_colors, name = "Text color") +
+    color_rsvp_scale_color() +
     color_rsvp_shape_scale(d$participant) +
     ggplot2::scale_x_log10(
       limits = xlim,
       breaks = color_rsvp_log_breaks_1_3(xlim),
+      labels = color_rsvp_log_break_labels,
       expand = c(0, 0)
     ) +
     ggplot2::scale_y_log10(
       limits = ylim,
       breaks = color_rsvp_log_breaks_1_3(ylim),
+      labels = color_rsvp_log_break_labels,
       expand = c(0, 0)
     ) +
     ggplot2::coord_fixed(ratio = 1, xlim = xlim, ylim = ylim, expand = FALSE) +
@@ -757,15 +1018,17 @@ plot_color_speed_normalized_geomean <- function(data_list, summary_list = NULL) 
       inherit.aes = FALSE,
       size = 5
     ) +
-    ggplot2::scale_color_manual(values = color_rsvp_text_colors, name = "Text color") +
+    color_rsvp_scale_color() +
     ggplot2::scale_x_log10(
       limits = xlim,
       breaks = color_rsvp_log_breaks_1_3(xlim),
+      labels = color_rsvp_log_break_labels,
       expand = c(0, 0)
     ) +
     ggplot2::scale_y_log10(
       limits = ylim,
       breaks = color_rsvp_log_breaks_1_3(ylim),
+      labels = color_rsvp_log_break_labels,
       expand = c(0, 0)
     ) +
     ggplot2::coord_fixed(ratio = 1, xlim = xlim, ylim = ylim, expand = FALSE) +
@@ -873,11 +1136,12 @@ plot_color_threshold_residual <- function(data_list, summary_list = NULL) {
       inherit.aes = FALSE,
       size = 5
     ) +
-    ggplot2::scale_color_manual(values = color_rsvp_text_colors, name = "Text color") +
+    color_rsvp_scale_color() +
     color_rsvp_shape_scale(d$participant) +
     ggplot2::scale_y_log10(
       limits = ylim,
       breaks = color_rsvp_log_breaks_1_3(ylim),
+      labels = color_rsvp_log_break_labels,
       expand = c(0, 0)
     ) +
     ggplot2::annotation_logticks(sides = "l") +
@@ -889,7 +1153,7 @@ plot_color_threshold_residual <- function(data_list, summary_list = NULL) {
     color_rsvp_theme()
 
   color_rsvp_tag_panel_size(
-    p, ylim = ylim, n_cat_x = 4L, n_legend = n_part
+    p, ylim = ylim, n_cat_x = length(color_rsvp_color_levels), n_legend = n_part
   )
 }
 
@@ -929,16 +1193,18 @@ plot_color_speed_normalized_residual <- function(data_list, summary_list = NULL)
       inherit.aes = FALSE,
       size = 5
     ) +
-    ggplot2::scale_color_manual(values = color_rsvp_text_colors, name = "Text color") +
+    color_rsvp_scale_color() +
     color_rsvp_shape_scale(d$participant) +
     ggplot2::scale_x_log10(
       limits = xlim,
       breaks = color_rsvp_log_breaks_1_3(xlim),
+      labels = color_rsvp_log_break_labels,
       expand = c(0, 0)
     ) +
     ggplot2::scale_y_log10(
       limits = ylim,
       breaks = color_rsvp_log_breaks_1_3(ylim),
+      labels = color_rsvp_log_break_labels,
       expand = c(0, 0)
     ) +
     ggplot2::coord_fixed(ratio = 1, xlim = xlim, ylim = ylim, expand = FALSE) +

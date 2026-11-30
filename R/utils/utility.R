@@ -765,6 +765,7 @@ apply_direct_png_theme <- function(plot,
   if (length(text_scale) != 1L || is.na(text_scale) || text_scale <= 0) text_scale <- 1
   # Captured before ggplot "+" drops plot attributes.
   is_color_rsvp <- isTRUE(attr(plot, "color_rsvp_plot", exact = TRUE))
+  color_rsvp_size_from <- if (is_color_rsvp) plot else NULL
   read_axis_scale_attr <- function(plot, name) {
     raw <- attr(plot, name, exact = TRUE)
     if (is.null(raw)) return(1)
@@ -1110,10 +1111,53 @@ apply_direct_png_theme <- function(plot,
     }
   }
 
-  # Preserve tag for downstream color-RSVP title/legend layout (do not shrink
-  # legend text — those plots use 2 columns + extra canvas height instead).
-  if (is_color_rsvp) {
+  # Preserve 3 cm/decade panel-size tags after ggplot "+" drops attributes.
+  if (is_color_rsvp && !is.null(color_rsvp_size_from) &&
+        exists("color_rsvp_restore_size_attrs", mode = "function")) {
+    png_plot <- color_rsvp_restore_size_attrs(color_rsvp_size_from, png_plot)
+  } else if (is_color_rsvp) {
     attr(png_plot, "color_rsvp_plot") <- TRUE
+  }
+
+  # Color-RSVP panels are absolute 3 cm/decade. The default Plots PNG theme
+  # (subtitle ~36, legend ~20, GeomText ×2) is calibrated for larger canvases
+  # and makes fonts/points look blown up — restore screen-sized text and N=.
+  if (is_color_rsvp) {
+    png_plot <- png_plot + ggplot2::theme(
+      plot.title = ggplot2::element_text(size = 9, hjust = 0),
+      plot.subtitle = ggplot2::element_text(size = 16, hjust = 0, lineheight = 1.05),
+      axis.title = ggplot2::element_text(size = 14),
+      axis.title.x = ggplot2::element_text(size = 14),
+      axis.title.y = ggplot2::element_text(size = 14),
+      axis.text = ggplot2::element_text(size = 12),
+      axis.text.x = ggplot2::element_text(size = 12),
+      axis.text.y = ggplot2::element_text(size = 12),
+      legend.title = ggplot2::element_text(size = 12, hjust = 0),
+      legend.text = ggplot2::element_text(size = 10, hjust = 0),
+      legend.key.size = grid::unit(4.5, "mm"),
+      legend.margin = ggplot2::margin(t = 0, r = 10, b = 4, l = 0),
+      legend.box.margin = ggplot2::margin(t = 0, r = 8, b = 2, l = 0),
+      plot.margin = ggplot2::margin(
+        t = 0.15, r = 0.7, b = 0.15, l = 0.2, unit = "inch"
+      ),
+      plot.caption = ggplot2::element_text(size = 10)
+    )
+    for (layer_idx in seq_along(png_plot$layers)) {
+      geom <- png_plot$layers[[layer_idx]]$geom
+      if (!(inherits(geom, "GeomText") || inherits(geom, "GeomLabel") ||
+            inherits(geom, "GeomTextNpc") || inherits(geom, "GeomTextRepel") ||
+            inherits(geom, "GeomLabelRepel"))) {
+        next
+      }
+      # Undo the generic ×2 PNG text boost for N= / annotations.
+      for (slot in c("aes_params", "geom_params")) {
+        size <- png_plot$layers[[layer_idx]][[slot]]$size
+        size_num <- if (length(size) == 1) suppressWarnings(as.numeric(size)) else NA_real_
+        if (!is.na(size_num) && is.finite(size_num) && text_layer_multiplier > 0) {
+          png_plot$layers[[layer_idx]][[slot]]$size <- size_num / text_layer_multiplier
+        }
+      }
+    }
   }
 
   png_plot
@@ -1231,15 +1275,27 @@ ggsave_plots_display_png <- function(file,
     }
   }, add = TRUE)
 
+  # Capture before fit replaces ggplot with a sized gtable.
+  is_color_rsvp_fit <- isTRUE(attr(plot, "color_rsvp_plot", exact = TRUE))
   fitted <- fit_plot_to_content(plot, dpi = geom$dpi)
   if (!is.null(fitted)) {
     plot <- fitted$plot
-    # Same dpi, so on-screen pixels per inch stay as for other Plots PNGs.
-    geom <- plots_display_png_geometry(
-      fitted$width_in,
-      fitted$height_in,
-      disp_w = geom$disp_w * fitted$width_in / geom$width_in
-    )
+    if (is_color_rsvp_fit) {
+      # Absolute 3 cm/decade panels: lock ~200 dpi so screen-sized fonts/points
+      # stay the same physical size (not inflated by a short width_in).
+      geom <- plots_display_png_geometry(
+        fitted$width_in,
+        fitted$height_in,
+        disp_w = max(400, round(as.numeric(fitted$width_in)[1] * 100))
+      )
+    } else {
+      # Same dpi as the pre-fit geometry for other fitted plots.
+      geom <- plots_display_png_geometry(
+        fitted$width_in,
+        fitted$height_in,
+        disp_w = geom$disp_w * fitted$width_in / geom$width_in
+      )
+    }
   }
 
   tryCatch({

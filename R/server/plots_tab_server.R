@@ -639,22 +639,26 @@ register_plots_tab_server <- function(output,
       plot <- call$plot
       if (!is.null(plot)) {
         # Color-transparency plots already encode text color in the palette.
-        # Preserve panel-size / color_rsvp tags across ggplot "+" (attrs drop).
-        disp_w <- attr(plot, "plots_display_width_in", exact = TRUE)
-        disp_h <- attr(plot, "plots_display_height_in", exact = TRUE)
-        is_color_rsvp <- isTRUE(attr(plot, "color_rsvp_plot", exact = TRUE))
+        # Preserve panel-size / 3 cm-decade tags across ggplot "+" (attrs drop).
+        sized_src <- plot
         if (!grepl("^color-", call$fname)) {
           plot <- plot + scale_color_manual(values = colorPalette)
         }
         plot <- add_experiment_title(plot, experiment_names())
-        if (is.numeric(disp_w) && length(disp_w) >= 1 && is.finite(disp_w[1])) {
-          attr(plot, "plots_display_width_in") <- as.numeric(disp_w[1])
-        }
-        if (is.numeric(disp_h) && length(disp_h) >= 1 && is.finite(disp_h[1])) {
-          attr(plot, "plots_display_height_in") <- as.numeric(disp_h[1])
-        }
-        if (is_color_rsvp) {
-          attr(plot, "color_rsvp_plot") <- TRUE
+        if (exists("color_rsvp_restore_size_attrs", mode = "function")) {
+          plot <- color_rsvp_restore_size_attrs(sized_src, plot)
+        } else {
+          disp_w <- attr(sized_src, "plots_display_width_in", exact = TRUE)
+          disp_h <- attr(sized_src, "plots_display_height_in", exact = TRUE)
+          if (is.numeric(disp_w) && length(disp_w) >= 1 && is.finite(disp_w[1])) {
+            attr(plot, "plots_display_width_in") <- as.numeric(disp_w[1])
+          }
+          if (is.numeric(disp_h) && length(disp_h) >= 1 && is.finite(disp_h[1])) {
+            attr(plot, "plots_display_height_in") <- as.numeric(disp_h[1])
+          }
+          if (isTRUE(attr(sized_src, "color_rsvp_plot", exact = TRUE))) {
+            attr(plot, "color_rsvp_plot") <- TRUE
+          }
         }
         res <- append_plot_list(l, fileNames, plot, call$fname)
         l <- res$plotList
@@ -2085,12 +2089,18 @@ register_plots_tab_server <- function(output,
                 }
                 # Color-transparency plots: restore title/axis margins after
                 # plt_theme_scatter replaces those theme elements. Keep the
-                # color_rsvp_plot tag so PNG theme uses a compact legend.
+                # 3 cm/decade panel-size tags for plots_fit_to_content.
                 if (isTRUE(attr(plot_obj, "color_rsvp_plot", exact = TRUE))) {
                   if (exists("color_rsvp_title_offset_theme", mode = "function")) {
                     plot_to_save <- plot_to_save + color_rsvp_title_offset_theme()
                   }
-                  attr(plot_to_save, "color_rsvp_plot") <- TRUE
+                  if (exists("color_rsvp_restore_size_attrs", mode = "function")) {
+                    plot_to_save <- color_rsvp_restore_size_attrs(
+                      plot_obj, plot_to_save
+                    )
+                  } else {
+                    attr(plot_to_save, "color_rsvp_plot") <- TRUE
+                  }
                 }
                 plot_to_save <- copy_png_axis_scale_attrs(plot_obj, plot_to_save)
                 # All Plots-tab scatters: axis numbers +50%, axis titles +30%.
@@ -2161,7 +2171,13 @@ register_plots_tab_server <- function(output,
             if (exists("color_rsvp_title_offset_theme", mode = "function")) {
               plot_to_save <- plot_to_save + color_rsvp_title_offset_theme()
             }
-            attr(plot_to_save, "color_rsvp_plot") <- TRUE
+            if (exists("color_rsvp_restore_size_attrs", mode = "function")) {
+              plot_to_save <- color_rsvp_restore_size_attrs(
+                plot_obj, plot_to_save
+              )
+            } else {
+              attr(plot_to_save, "color_rsvp_plot") <- TRUE
+            }
           }
           plot_to_save <- copy_png_axis_scale_attrs(plot_obj, plot_to_save)
           # All Plots-tab scatters: axis numbers +50%, axis titles +30%.
