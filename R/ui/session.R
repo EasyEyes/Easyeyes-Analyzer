@@ -1,35 +1,29 @@
-
 sessionTab <- tabPanel(
   'Sessions',
-    fixedRow(
-      column(
-        width = 2,
-        align = "left",
-        downloadButton("report", "Download HTML")
-      ),
-      column(
-        width = 1,
-        align = "left",
+    div(
+      class = "sessions-toolbar",
+      div(
+        class = "sessions-toolbar-downloads",
+        downloadButton("report", "Download HTML"),
         downloadButton("sessionCsv", "Download xlsx")
       ),
-      column(width = 1, div(
-        HTML(
-          '<input type="text" id="search" style="height: 33px; margin-left: 100px;"/>'
-        )
-      )),
-      column(
-        width = 3,
-        offset = 5,
-        div(
-          class = "group-attempts-toggle",
-          checkboxInput(
-            "groupByProlificSession",
-            "Group attempts by Prolific session",
-            value = TRUE
-          )
+      div(
+        class = "sessions-toolbar-search",
+        HTML('<input type="text" id="search"/>')
+      ),
+      div(
+        class = "group-attempts-toggle",
+        tags$span(class = "group-mode-title", "Group by"),
+        tags$span(class = "group-mode-name group-mode-pavlovia", "Pavlovia"),
+        checkboxInput(
+          "groupByProlificSession",
+          label = NULL,
+          value = TRUE
+        ),
+        tags$span(
+          class = "group-mode-name group-mode-prolific active", "Prolific"
         )
       )
     ),
-    textOutput("instruction"),
     shinycssloaders::withSpinner(DT::dataTableOutput('ex1'), type = 4)
 )

@@ -1249,6 +1249,14 @@ primary_sessions_per_submission <- function(df) {
     arrange(`Prolific participant ID`, date, `Pavlovia session ID`)
 }
 
+attempt_display_key <- function(df) {
+  paste(
+    submission_attempt_key(df),
+    as.character(df$`Pavlovia session ID`),
+    sep = ":"
+  )
+}
+
 # Ungrouped-only display projection. Preserve the historical Analyzer label
 # on non-primary attempts without changing the full summary used by plots or
 # downloads. The primary attempt always retains its real Prolific fields.
@@ -1256,17 +1264,8 @@ label_non_primary_attempts <- function(df) {
   required <- c("Prolific status", "Completion code", "Prolific session ID")
   if (!all(required %in% names(df))) return(df)
   primary <- primary_sessions_per_submission(df)
-  primary_keys <- unique(paste(
-    submission_attempt_key(primary),
-    as.character(primary$`Pavlovia session ID`),
-    sep = ":"
-  ))
-  attempt_keys <- paste(
-    submission_attempt_key(df),
-    as.character(df$`Pavlovia session ID`),
-    sep = ":"
-  )
-  is_primary <- attempt_keys %in% primary_keys
+  primary_keys <- unique(attempt_display_key(primary))
+  is_primary <- attempt_display_key(df) %in% primary_keys
   status <- as.character(df$`Prolific status`)
   has_prolific_status <- !is.na(status) & trimws(status) != ""
   has_session <- !is.na(df$`Prolific session ID`) &
@@ -1285,6 +1284,61 @@ label_non_primary_attempts <- function(df) {
     )
 }
 
+# HTML for Finder-like child rows. Only non-primary attempts are hidden in
+# the child table; the primary attempt remains the top-level row.
+attempt_children_html <- function(primary, all_attempts) {
+  if (is.null(primary) || nrow(primary) == 0) return(character(0))
+  required <- c(
+    "Prolific participant ID", "Prolific session ID", "Pavlovia session ID",
+    "Prolific status", "Completion code"
+  )
+  if (is.null(all_attempts) || !all(required %in% names(all_attempts))) {
+    return(rep("", nrow(primary)))
+  }
+  child_cols <- c(
+    "Prolific participant ID", "Prolific session ID", "Pavlovia session ID",
+    "device type", "system", "browser", "date", "Prolific min",
+    "Prolific status", "Completion code", "ok", "unmetNeeds",
+    "error", "warning", "Attempt end"
+  )
+  labeled <- label_non_primary_attempts(all_attempts)
+  child_cols <- child_cols[child_cols %in% names(labeled)]
+  group_keys <- submission_attempt_key(labeled)
+  attempt_keys <- attempt_display_key(labeled)
+  primary_group_keys <- submission_attempt_key(primary)
+  primary_attempt_keys <- attempt_display_key(primary)
+
+  escape_html <- function(x) {
+    x <- as.character(x)
+    x[is.na(x)] <- ""
+    htmltools::htmlEscape(x)
+  }
+  header <- paste0(
+    "<tr>", paste0("<th>", escape_html(child_cols), "</th>", collapse = ""),
+    "</tr>"
+  )
+  vapply(seq_len(nrow(primary)), function(i) {
+    rows <- which(
+      group_keys == primary_group_keys[[i]] &
+        attempt_keys != primary_attempt_keys[[i]]
+    )
+    if (length(rows) == 0) return("")
+    body <- vapply(rows, function(j) {
+      values <- escape_html(unlist(labeled[j, child_cols, drop = FALSE], use.names = FALSE))
+      paste0(
+        "<tr>", paste0("<td>", values, "</td>", collapse = ""), "</tr>"
+      )
+    }, character(1))
+    paste0(
+      '<div class="attempt-children"><table><thead>',
+      header,
+      '</thead><tbody>',
+      paste0(body, collapse = ""),
+      '</tbody></table></div>'
+    )
+  }, character(1))
+}
+
 # Backward-compatible latest-per-participant helper for old direct callers.
 # Current Sessions data uses primary_sessions_per_submission() directly.
 latest_sessions_per_participant <- function(df) {
@@ -1297,10 +1351,13 @@ latest_sessions_per_participant <- function(df) {
     select(-`Prolific session ID`)
 }
 
-render_summary_datatable <- function(dt, prolific_id) {
+render_summary_datatable <- function(dt, prolific_id, all_attempts = NULL) {
   if ("Prolific participant ID" %in% names(dt)) {
     dt <- dt %>%
       dplyr::arrange(`Prolific participant ID`, date, `Pavlovia session ID`)
+  }
+  if (!is.null(all_attempts)) {
+    dt$`Attempt children` <- attempt_children_html(dt, all_attempts)
   }
 
   dt$resolution_width <- as.integer(sub("^\\s*([0-9]+).*", "\\1", dt$resolution))
@@ -1315,9 +1372,31 @@ render_summary_datatable <- function(dt, prolific_id) {
   unmet_col <- which(names(dt) == "unmetNeeds")
   long_task_col <- which(names(dt) == "longTaskSec")
   camera_attempt_col <- which(names(dt) == "cameraAttempt")
+  pavlovia_col <- which(names(dt) == "Pavlovia session ID")
+  attempt_children_col <- which(names(dt) == "Attempt children")
+  pavlovia_render <- if (length(attempt_children_col) == 1) {
+    JS(
+      "function(data, type, row, meta) {",
+      paste0(
+        "  if (window.renderAttemptPrimaryCell) ",
+        "return window.renderAttemptPrimaryCell(data, type, row, ",
+        attempt_children_col, ");"
+      ),
+      "  return type === 'display' && data && data.length > 6 ?",
+      "    '<span title=\"' + data + '\">' + data.substr(0, 6) + '...</span>' : data;",
+      "}"
+    )
+  } else {
+    JS(
+      "function(data, type, row, meta) {",
+      "  return type === 'display' && data && data.length > 6 ?",
+      "    '<span title=\"' + data + '\">' + data.substr(0, 6) + '...</span>' : data;",
+      "}"
+    )
+  }
   
   column_defs <- list(
-        list(visible = FALSE, targets = c(0, width_col, hide_hist_cols)),
+        list(visible = FALSE, targets = c(0, width_col, hide_hist_cols, attempt_children_col)),
         list(
           targets   = res_col,
           orderData = width_col
@@ -1470,13 +1549,8 @@ render_summary_datatable <- function(dt, prolific_id) {
           className = 'information-control2'
         ),
         list(
-          targets = c(4),
-          render = JS(
-            "function(data, type, row, meta) {",
-            "  return type === 'display' && data && data.length > 6 ?",
-            "    '<span title=\"' + data + '\">' + data.substr(0, 6) + '...</span>' : data;",
-            "}"
-          ),
+          targets = pavlovia_col,
+          render = pavlovia_render,
           className = 'information-control3'
         ),
         list(

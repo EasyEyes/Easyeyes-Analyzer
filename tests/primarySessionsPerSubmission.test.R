@@ -110,4 +110,15 @@ stopifnot(
   all(is.na(out_no_prolific$`Completion code`))
 )
 
+# Finder-like child content contains only hidden non-primary attempts.
+primary_labeled <- primary_sessions_per_submission(df_labeled)
+child_html <- attempt_children_html(primary_labeled, df_labeled)
+stopifnot(
+  length(child_html) == 1L,
+  grepl("later-empty", child_html, fixed = TRUE),
+  grepl("Tried again", child_html, fixed = TRUE),
+  !grepl(">complete<", child_html, fixed = TRUE),
+  attempt_children_html(primary_labeled[1, ], primary_labeled[1, ]) == ""
+)
+
 cat("primarySessionsPerSubmission tests passed\n")

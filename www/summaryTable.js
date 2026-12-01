@@ -69,8 +69,21 @@
     }
   }
 
+  function registerGroupModeToggle() {
+    var input = $("#groupByProlificSession");
+    function update() {
+      var prolific = input.is(":checked");
+      $(".group-mode-prolific").toggleClass("active", prolific);
+      $(".group-mode-pavlovia").toggleClass("active", !prolific);
+    }
+    input.off("change.summaryGroupMode").on("change.summaryGroupMode", update);
+    update();
+  }
+
+  onReady(registerGroupModeToggle);
   onReady(registerExplanationHandlers);
   if (window.jQuery) {
+    jQuery(document).on("shiny:connected", registerGroupModeToggle);
     jQuery(document).on("shiny:connected", registerExplanationHandlers);
   } else {
     document.addEventListener("shiny:connected", registerExplanationHandlers);
@@ -604,6 +617,19 @@
     }
   }
 
+  window.renderAttemptPrimaryCell = function (data, type, row, childrenIdx) {
+    if (type !== "display") return data;
+    var text =
+      data && data.length > 6
+        ? '<span title="' + data + '">' + data.substr(0, 6) + "...</span>"
+        : data;
+    if (!row[childrenIdx]) return text;
+    return (
+      '<button type="button" class="attempt-expander" aria-expanded="false" title="Show other attempts">▶</button> ' +
+      text
+    );
+  };
+
   /**
    * Attach click handlers for expandable / popup columns on the Sessions
    * summary DataTable. Column indexes must stay in sync with generate_summary_table().
@@ -625,11 +651,13 @@
     var unmetIdx = -1;
     var longTaskIdx = -1;
     var cameraAttemptIdx = -1;
+    var attemptChildrenIdx = -1;
     table.columns().every(function () {
       var header = $(this.header()).text().trim();
       if (header === "unmetNeeds") unmetIdx = this.index();
       if (header === "longTaskSec") longTaskIdx = this.index();
       if (header === "cameraAttempt") cameraAttemptIdx = this.index();
+      if (header === "Attempt children") attemptChildrenIdx = this.index();
     });
     watchSummaryDetailCursors(table, [
       { index: 18, predicate: hasErrorDetail },
@@ -722,6 +750,23 @@
       var data = table.row($(this).closest("tr")).data();
       if (!data || !hasSummaryDetail(data[40])) return;
       toggleChildRow(table, this, "<p>" + data[40] + "</p>");
+    });
+
+    // Finder-like disclosure of non-primary Pavlovia attempts. The button
+    // appears only in Prolific mode for groups with hidden attempts.
+    table.on("click", "button.attempt-expander", function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (attemptChildrenIdx < 0) return;
+      var button = $(this);
+      var row = table.row(button.closest("tr"));
+      if (row.child.isShown()) {
+        row.child.hide();
+        button.text("▶").attr("aria-expanded", "false").attr("title", "Show other attempts");
+      } else {
+        row.child(row.data()[attemptChildrenIdx]).show();
+        button.text("▼").attr("aria-expanded", "true").attr("title", "Hide other attempts");
+      }
     });
 
     // prolific / info columns: all three open the combined details, so each

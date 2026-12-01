@@ -294,7 +294,7 @@ apply_download_styling <- function(plot) {
 
 
 # instruction <- "All rows belonging to the same Pavlovia session (a CSV results file) have the same pastel shade.  Each row is a session event: ending, error, or warning. The right side of each column’s heading has buttons to sort up and down, and below is a text box for selection."
-instruction <- "By default, attempts are grouped by Prolific session and each group shows its primary Pavlovia attempt: the completed one if any, otherwise the latest-ended one. Uncheck Group attempts by Prolific session to see every retry and overlapping tab; then non-primary attempts say Tried again, while the primary attempt keeps its real Prolific fields. Prolific status, completion code, and minutes otherwise describe the whole session; ok and error describe each Pavlovia attempt. Each participant has a unique color."
+instruction <- "Prolific mode shows each Prolific session's primary Pavlovia attempt: the completed one if any, otherwise the latest-ended one. Click ▶ to reveal other attempts, or ▼ to hide them. Pavlovia mode lists every attempt at top level with no arrows. In ungrouped display and exports, non-primary attempts say Tried again, while the primary attempt keeps its real Prolific fields. Each participant has a unique color."
 instruction_export <- "Each Prolific session includes every Pavlovia attempt. The primary attempt (completed if any, otherwise latest-ended) keeps its real Prolific fields; non-primary attempts say Tried again. Prolific status, completion code, and minutes otherwise describe the whole session; ok and error describe each Pavlovia attempt. Each participant has a unique color."
 
 scale_family <- function(...) {

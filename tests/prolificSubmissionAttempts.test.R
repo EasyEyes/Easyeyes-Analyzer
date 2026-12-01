@@ -130,11 +130,14 @@ stopifnot(
   primary$`Completion code` == "772"
 )
 
-# The production DT renderer accepts the minimal additional end timestamp.
+# The production DT renderer accepts the primary rows plus hidden children.
 widget <- render_summary_datatable(
-  primary, unique(primary$`Prolific participant ID`)
+  primary, unique(primary$`Prolific participant ID`), all_attempts = summary
 )
-stopifnot(inherits(widget, "datatables"))
+stopifnot(
+  inherits(widget, "datatables"),
+  "Attempt children" %in% names(widget$x$data)
+)
 
 # Ungrouped display restores the historical marker on non-primary attempts
 # only. The successful primary attempt retains its real Prolific fields.

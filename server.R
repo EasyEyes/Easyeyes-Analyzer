@@ -94,8 +94,6 @@ shinyServer(function(input, output, session) {
   }, ignoreInit = TRUE)
   
   
-  output$instruction <- renderText(instruction)
-  
   #### reactive objects ####
   files <- reactive({
     req(input$file)
@@ -232,15 +230,20 @@ shinyServer(function(input, output, session) {
       return(empty_summary_datatable())
     }
     # Grouping defaults ON: one primary attempt per Prolific submission.
-    # Completion wins, otherwise use the latest-ended attempt. Turning grouping
-    # off exposes every retry/tab without changing plot or download data.
-    if (isTRUE(input$groupByProlificSession)) {
+    # Completion wins, otherwise use the latest-ended attempt. In Prolific mode,
+    # multi-attempt groups get Finder-like expandable child rows.
+    grouped <- isTRUE(input$groupByProlificSession)
+    if (grouped) {
       summary <- primary_sessions_per_submission(summary)
     } else {
       summary <- label_non_primary_attempts(summary)
     }
     prolific_id <- unique(summary$`Prolific participant ID`)
-    render_summary_datatable(summary, prolific_id)
+    render_summary_datatable(
+      summary,
+      prolific_id,
+      all_attempts = if (grouped) summary_table() else NULL
+    )
   })
   
   minNQuestTrials <-reactive({input$NQuestTrials}) %>% debounce(1000)

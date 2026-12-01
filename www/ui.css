@@ -311,18 +311,99 @@ span.warning-has-explanation {
   display: block;
 }
 
+/* Compact Sessions toolbar: downloads, flexible search, and group mode. */
+.sessions-toolbar {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35em 0.5em;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.sessions-toolbar-downloads {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 0.4em;
+  white-space: nowrap;
+}
+.sessions-toolbar-search {
+  flex: 1 1 auto;
+  min-width: 45px;
+  max-width: 300px;
+}
+.sessions-toolbar-search #search {
+  width: 100%;
+  min-width: 45px;
+  max-width: 300px;
+  height: 33px;
+  box-sizing: border-box;
+}
+.sessions-toolbar .group-attempts-toggle {
+  margin-left: 0;
+}
+
+@media (max-width: 500px) {
+  .sessions-toolbar {
+    flex-wrap: wrap;
+  }
+  .sessions-toolbar-search {
+    flex: 0 1 80px;
+    max-width: 80px;
+  }
+  .sessions-toolbar-search #search {
+    max-width: 80px;
+  }
+}
+
 /* "Group attempts by Prolific session" toggle in the Sessions tab */
 .group-attempts-toggle {
   margin-top: 6px;
-  text-align: right;
+  margin-right: 15px;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.2em 0.45em;
+  max-width: 100%;
+  box-sizing: border-box;
+  white-space: nowrap;
+}
+.group-attempts-toggle .shiny-input-container,
+.group-attempts-toggle .group-mode-title,
+.group-attempts-toggle .group-mode-name {
+  flex-shrink: 0;
 }
 .group-attempts-toggle .shiny-input-container {
-  margin-left: auto;
+  flex: 0 0 auto;
+  width: auto;
+  margin: 0;
+}
+.group-attempts-toggle .group-mode-title {
+  margin-right: 0.75em;
+}
+.group-attempts-toggle .group-mode-title,
+.group-attempts-toggle .group-mode-name {
+  white-space: nowrap;
+}
+.group-attempts-toggle .group-mode-name {
+  color: #777;
+  font-weight: 400;
+}
+.group-attempts-toggle .group-mode-name.active {
+  color: #111;
+  font-weight: 600;
 }
 .group-attempts-toggle .checkbox {
+  width: auto;
   margin: 0;
 }
 .group-attempts-toggle .checkbox label {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding-left: 0;
   cursor: pointer;
   font-weight: 500;
 }
@@ -331,7 +412,7 @@ span.warning-has-explanation {
   -webkit-appearance: none;
   width: 2.4em;
   height: 1.2em;
-  margin: 0 0.5em 0 0;
+  margin: 0;
   border-radius: 1.2em;
   background: #c0c0c0;
   position: relative;
@@ -356,6 +437,34 @@ span.warning-has-explanation {
 }
 .group-attempts-toggle .checkbox input[type="checkbox"]:checked::after {
   left: calc(100% - 1.05em);
+}
+
+/* Finder-like Prolific-attempt expansion */
+.attempt-expander {
+  border: 0;
+  background: transparent;
+  padding: 0 0.25em 0 0;
+  cursor: pointer;
+  line-height: 1;
+}
+.attempt-children {
+  padding: 0.5em 1.5em;
+  overflow-x: auto;
+  background: rgba(255, 255, 255, 0.45);
+}
+.attempt-children table {
+  border-collapse: collapse;
+  white-space: nowrap;
+}
+.attempt-children th,
+.attempt-children td {
+  padding: 0.25em 0.6em;
+  text-align: left;
+  vertical-align: top;
+}
+.attempt-children th {
+  border-bottom: 1px solid #bbb;
+  font-weight: 600;
 }
 
 

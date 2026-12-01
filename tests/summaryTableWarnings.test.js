@@ -37,13 +37,25 @@ function warningClickHarness(raw, headers = {}, searchValue = "") {
 
   function $(arg) {
     if (arg && arg.__column !== undefined) {
-      return {
+      const api = {
         closest: () => ({}),
         toggleClass: (name, state) => {
           if (state) arg.classes.add(name);
           else arg.classes.delete(name);
         },
+        text: (value) => {
+          if (value === undefined) return arg.__text || "";
+          arg.__text = value;
+          return api;
+        },
+        attr: (name, value) => {
+          arg.__attrs ||= {};
+          if (value === undefined) return arg.__attrs[name];
+          arg.__attrs[name] = value;
+          return api;
+        },
       };
+      return api;
     }
     if (arg && arg.__header) return { text: () => arg.text };
     if (arg === "body")
@@ -92,6 +104,10 @@ function warningClickHarness(raw, headers = {}, searchValue = "") {
     },
   });
   childApi.isShown = () => child.shown;
+  childApi.hide = () => {
+    child.shown = false;
+    return childApi;
+  };
   const table = {
     column: (index) => ({
       nodes: () => ({
@@ -457,12 +473,40 @@ test("Existing external search is reapplied when the Sessions table initializes"
   assert.equal(h.drawCount(), 1);
 });
 
+test("Prolific primary attempt arrow expands and collapses child attempts", () => {
+  const h = warningClickHarness("", { 41: "Attempt children" });
+  h.rowData[4] = "SpicyY";
+  h.rowData[41] = "<table><tr><td>KindSi</td></tr></table>";
+  const rendered = h.window.renderAttemptPrimaryCell(
+    "SpicyY",
+    "display",
+    h.rowData,
+    41,
+  );
+  assert.match(rendered, /attempt-expander/);
+  const event = { preventDefault() {}, stopPropagation() {} };
+  h.handlers["button.attempt-expander"].call(h.cells[4], event);
+  assert.equal(h.child.shown, true);
+  assert.match(h.child.html, /KindSi/);
+  assert.equal(h.cells[4].__text, "▼");
+  h.handlers["button.attempt-expander"].call(h.cells[4], event);
+  assert.equal(h.child.shown, false);
+  assert.equal(h.cells[4].__text, "▶");
+
+  h.rowData[41] = "";
+  assert.doesNotMatch(
+    h.window.renderAttemptPrimaryCell("SpicyY", "display", h.rowData, 41),
+    /attempt-expander/,
+  );
+});
+
 test("Sessions grouping checkbox defaults ON and is right aligned", () => {
   const server = read("server.R");
   const ui = read("R/ui/session.R");
   const css = read("www/ui.css");
-  assert.match(server, /if \(isTRUE\(input\$groupByProlificSession\)\)/);
+  assert.match(server, /grouped <- isTRUE\(input\$groupByProlificSession\)/);
   assert.match(server, /primary_sessions_per_submission\(summary\)/);
+  assert.match(server, /all_attempts = if \(grouped\) summary_table\(\) else NULL/);
   assert.match(server, /label_non_primary_attempts\(summary\)/);
   assert.match(server, /write.xlsx\(label_non_primary_attempts\(summary_table\(\)\)/);
   assert.match(server, /data = label_non_primary_attempts\(summary_table\(\)\)/);
@@ -470,12 +514,32 @@ test("Sessions grouping checkbox defaults ON and is right aligned", () => {
   const report = read("dev/reports/error_report.Rmd");
   assert.match(report, /params\$instruction/);
   assert.doesNotMatch(report, /`r instruction`/);
+  assert.match(css, /\.sessions-toolbar\s*\{[^}]*display:\s*flex;/);
+  assert.match(css, /\.sessions-toolbar\s*\{[^}]*flex-wrap:\s*nowrap;/);
+  assert.match(css, /\.sessions-toolbar-downloads\s*\{[^}]*white-space:\s*nowrap;/);
+  assert.match(css, /\.sessions-toolbar-search\s*\{[^}]*flex:\s*1 1 auto;/);
+  assert.match(css, /\.sessions-toolbar-search\s*\{[^}]*min-width:\s*45px;/);
+  assert.match(css, /\.sessions-toolbar-search\s*\{[^}]*max-width:\s*300px;/);
+  assert.match(ui, /class = "sessions-toolbar"/);
+  assert.match(ui, /class = "sessions-toolbar-downloads"/);
+  assert.match(ui, /class = "sessions-toolbar-search"/);
+  assert.doesNotMatch(ui, /margin-left:\s*100px/);
   assert.match(ui, /"groupByProlificSession"/);
-  assert.match(ui, /"Group attempts by Prolific session"/);
+  assert.match(ui, /"Group by"/);
+  assert.match(ui, /"Pavlovia"/);
+  assert.match(ui, /"Prolific"/);
   assert.match(ui, /value = TRUE/);
   assert.match(ui, /class = "group-attempts-toggle"/);
-  assert.match(css, /\.group-attempts-toggle\s*\{[^}]*text-align:\s*right;/);
-  assert.match(css, /\.group-attempts-toggle \.shiny-input-container\s*\{[^}]*margin-left:\s*auto;/);
+  assert.match(css, /\.group-attempts-toggle\s*\{[^}]*justify-content:\s*flex-end;/);
+  assert.match(css, /\.group-attempts-toggle\s*\{[^}]*flex-wrap:\s*nowrap;/);
+  assert.match(css, /\.group-attempts-toggle\s*\{[^}]*white-space:\s*nowrap;/);
+  assert.match(css, /\.group-attempts-toggle\s*\{[^}]*max-width:\s*100%;/);
+  assert.match(css, /\.group-attempts-toggle\s*\{[^}]*margin-right:\s*15px;/);
+  assert.match(css, /\.group-attempts-toggle \.shiny-input-container\s*\{[^}]*width:\s*auto;/);
+  assert.match(css, /\.group-attempts-toggle \.checkbox\s*\{[^}]*width:\s*auto;/);
+  assert.match(css, /\.group-attempts-toggle \.checkbox label\s*\{[^}]*padding-left:\s*0;/);
+  assert.match(css, /\.group-attempts-toggle \.checkbox input\[type="checkbox"\]\s*\{[^}]*margin:\s*0;/);
+  assert.doesNotMatch(ui, /textOutput\("instruction"\)/);
   assert.doesNotMatch(server, /input\$showAllAttempts/);
 });
 

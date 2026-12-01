@@ -21,8 +21,8 @@ source("R/utils/formSpree.R")
 #      participant + session IDs (Status, Completion code, min, Age, Sex, …).
 #      These are SUBMISSION-level facts and remain verbatim on every attempt.
 #   2. EasyEyes `ok` and raw error/warning fields remain ATTEMPT-level facts.
-#      Never invent a Prolific status such as "Tried again", and never let a
-#      later empty tab overwrite or revoke another attempt's completion.
+#      The underlying summary does not invent Prolific outcomes; conditional
+#      display/export projections preserve completion on the primary attempt.
 #   3. FormSpree is fetched and filtered below but is not joined into `t` here.
 # =============================================================================
 
