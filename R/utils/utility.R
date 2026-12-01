@@ -1133,8 +1133,11 @@ apply_direct_png_theme <- function(plot,
       axis.text.x = ggplot2::element_text(size = 12),
       axis.text.y = ggplot2::element_text(size = 12),
       legend.title = ggplot2::element_text(size = 12, hjust = 0),
-      legend.text = ggplot2::element_text(size = 10, hjust = 0),
-      legend.key.size = grid::unit(4.5, "mm"),
+      legend.text = ggplot2::element_text(size = 10, hjust = 0, lineheight = 1.1),
+      legend.key.size = grid::unit(0.66 * 4.5, "mm"),
+      legend.key.height = grid::unit(1.1 * 10, "pt"),
+      legend.key.width = grid::unit(1.1 * 10, "pt"),
+      legend.key.spacing.y = grid::unit(0, "pt"),
       legend.margin = ggplot2::margin(t = 0, r = 10, b = 4, l = 0),
       legend.box.margin = ggplot2::margin(t = 0, r = 8, b = 2, l = 0),
       plot.margin = ggplot2::margin(
@@ -1142,6 +1145,9 @@ apply_direct_png_theme <- function(plot,
       ),
       plot.caption = ggplot2::element_text(size = 10)
     )
+    if (exists("color_rsvp_participant_legend_theme", mode = "function")) {
+      png_plot <- png_plot + color_rsvp_participant_legend_theme()
+    }
     for (layer_idx in seq_along(png_plot$layers)) {
       geom <- png_plot$layers[[layer_idx]]$geom
       if (!(inherits(geom, "GeomText") || inherits(geom, "GeomLabel") ||

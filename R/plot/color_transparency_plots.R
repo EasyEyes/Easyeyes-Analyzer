@@ -8,14 +8,18 @@
 # per Prolific ID × color (× actual transparency for speed). White is new in
 # later runs → usually one session only.
 
+# Display / factor order: White, Black, Blue, Red, Green.
+# White is drawn as an empty black circle (not a filled gray disk).
 color_rsvp_text_colors <- c(
+  White = "#000000",
   Black = "#000000",
-  Red = "#E41A1C",
-  Green = "#4DAF4A",
   Blue = "#377EB8",
-  # Pure #FFFFFF is invisible on white; mid-gray so White still reads in the legend.
-  White = "#9E9E9E"
+  Red = "#E41A1C",
+  Green = "#4DAF4A"
 )
+
+# Shape used for White in the color legend / White points (empty circle).
+color_rsvp_white_shape <- 1L
 
 color_rsvp_color_levels <- names(color_rsvp_text_colors)
 
@@ -56,6 +60,41 @@ color_rsvp_prolific_id_from_df <- function(df, ends = NULL) {
   NA_character_
 }
 
+# Stable person key across retests: Prolific ID when present, else Pavlovia nickname.
+color_rsvp_person_key <- function(prolific_id, participant) {
+  pid <- trimws(as.character(prolific_id))
+  nick <- as.character(participant)
+  dplyr::if_else(
+    !is.na(pid) & nzchar(pid),
+    pid,
+    nick
+  )
+}
+
+# Legend / point label: first 6 chars of Prolific ID + ellipsis (else full nickname).
+color_rsvp_person_label <- function(prolific_id, participant, n_chars = 6L) {
+  pid <- trimws(as.character(prolific_id))
+  nick <- as.character(participant)
+  n_chars <- as.integer(n_chars)[1]
+  dplyr::if_else(
+    !is.na(pid) & nzchar(pid),
+    paste0(substr(pid, 1L, n_chars), "\u2026"),
+    nick
+  )
+}
+
+# Attach person_id (join/count key) + participant display label (legend).
+color_rsvp_tag_persons <- function(d) {
+  if (is.null(d) || nrow(d) == 0) return(d)
+  if (!"prolific_id" %in% names(d)) d$prolific_id <- NA_character_
+  if (!"participant" %in% names(d)) d$participant <- NA_character_
+  d %>%
+    dplyr::mutate(
+      person_id = color_rsvp_person_key(prolific_id, participant),
+      participant = color_rsvp_person_label(prolific_id, participant)
+    )
+}
+
 # Geo-mean repeated sessions for the same person × condition.
 # Matching key: Prolific ID when present, else Pavlovia nickname.
 color_rsvp_geomean_across_sessions <- function(d,
@@ -74,11 +113,7 @@ color_rsvp_geomean_across_sessions <- function(d,
       } else {
         NA_character_
       },
-      session_key = dplyr::if_else(
-        !is.na(prolific_id) & nzchar(trimws(prolific_id)),
-        trimws(prolific_id),
-        as.character(participant)
-      )
+      session_key = color_rsvp_person_key(prolific_id, participant)
     )
 
   keep_extra <- intersect(extra_keep, names(d))
@@ -86,9 +121,10 @@ color_rsvp_geomean_across_sessions <- function(d,
   d %>%
     dplyr::group_by(session_key, dplyr::across(dplyr::all_of(group_cols))) %>%
     dplyr::summarize(
+      # Keep a Pavlovia nickname for fallback labeling only.
       participant = sort(unique(as.character(participant)))[[1]],
       prolific_id = {
-        ids <- unique(prolific_id[!is.na(prolific_id) & nzchar(prolific_id)])
+        ids <- unique(prolific_id[!is.na(prolific_id) & nzchar(trimws(prolific_id))])
         if (length(ids) >= 1) ids[[1]] else NA_character_
       },
       !!value_sym := exp(mean(log(!!value_sym), na.rm = TRUE)),
@@ -99,7 +135,8 @@ color_rsvp_geomean_across_sessions <- function(d,
       n_sessions = dplyr::n(),
       .groups = "drop"
     ) %>%
-    dplyr::select(-session_key)
+    dplyr::select(-session_key) %>%
+    color_rsvp_tag_persons()
 }
 
 parse_color_rsvp_actual_transparency <- function(condition_name,
@@ -390,6 +427,8 @@ extract_color_rsvp_speeds <- function(data_list, summary_list = NULL) {
 prepare_color_rsvp_normalized_speed <- function(data_list, summary_list = NULL) {
   empty <- tibble::tibble(
     participant = character(),
+    person_id = character(),
+    prolific_id = character(),
     text_color = character(),
     actual_transparency = numeric(),
     threshold_transparency = numeric(),
@@ -400,10 +439,12 @@ prepare_color_rsvp_normalized_speed <- function(data_list, summary_list = NULL) 
   spd <- extract_color_rsvp_speeds(data_list, summary_list)
   if (nrow(thr) == 0 || nrow(spd) == 0) return(empty)
 
+  # Join on person_id (Prolific), not Pavlovia nickname — nicknames differ
+  # across ColorRsvp17 vs 21 for the same person.
   spd %>%
     dplyr::inner_join(
-      thr %>% dplyr::select(participant, text_color, threshold_transparency),
-      by = c("participant", "text_color")
+      thr %>% dplyr::select(person_id, text_color, threshold_transparency),
+      by = c("person_id", "text_color")
     ) %>%
     dplyr::mutate(
       normalized_transparency = actual_transparency / threshold_transparency
@@ -415,33 +456,83 @@ prepare_color_rsvp_normalized_speed <- function(data_list, summary_list = NULL) 
       wpm > 0
     ) %>%
     dplyr::select(
-      participant, text_color, actual_transparency,
+      participant, person_id, prolific_id, text_color, actual_transparency,
       threshold_transparency, normalized_transparency, wpm
     )
 }
 
-# Always 2 columns so long prolific IDs stay readable at normal PNG legend
-# text size; grow plot height instead of shrinking the font.
+# Compact 3-column legend of short Prolific IDs (first 6 chars).
 color_rsvp_participant_legend_ncol <- function(n) {
   n <- max(0L, as.integer(n)[1])
   if (n <= 0L) return(1L)
-  2L
+  3L
 }
 
-# Inches per legend column for ~20-char IDs at screen legend text (~10pt).
-color_rsvp_legend_col_width_in <- 3.6
-# Inches per legend row at that text size (key + label + spacing).
-color_rsvp_legend_row_height_in <- 0.28
-# Extra right padding so the 2nd legend column is not clipped.
-color_rsvp_legend_right_pad_in <- 0.55
+# Inches per legend column for "xxxxxx…" Prolific labels at ~10pt.
+color_rsvp_legend_col_width_in <- 1.7
+# Row height ≈ 1.1 × legend text pt (10pt → ~0.15 in) plus key.
+color_rsvp_legend_row_height_in <- 0.16
+# Extra right padding so the last legend column is not clipped.
+color_rsvp_legend_right_pad_in <- 0.45
+# Legend point size = 66% of prior key size (1.8 → ~1.19).
+color_rsvp_legend_point_size <- 1.8 * 0.66
+# Legend text size (pt); line spacing / key height = 1.1 × this.
+color_rsvp_legend_text_pt <- 10
+
+color_rsvp_n_participants <- function(d) {
+  if (is.null(d) || nrow(d) == 0) return(0L)
+  if ("person_id" %in% names(d)) {
+    ids <- d$person_id
+  } else if ("prolific_id" %in% names(d)) {
+    ids <- color_rsvp_person_key(d$prolific_id, d$participant)
+  } else {
+    ids <- d$participant
+  }
+  as.integer(dplyr::n_distinct(ids[!is.na(ids) & nzchar(as.character(ids))]))
+}
 
 color_rsvp_scale_color <- function() {
+  # White → empty black circle in the color legend; others → solid disks.
+  guide_shapes <- ifelse(
+    color_rsvp_color_levels == "White",
+    color_rsvp_white_shape,
+    16L
+  )
   ggplot2::scale_color_manual(
     values = color_rsvp_text_colors,
     breaks = color_rsvp_color_levels,
     drop = FALSE,
-    name = "Text color"
+    name = "Text color",
+    guide = ggplot2::guide_legend(
+      override.aes = list(
+        shape = guide_shapes,
+        size = 3,
+        stroke = 0.9,
+        fill = "white",
+        alpha = 1
+      )
+    )
   )
+}
+
+# Draw non-White points with mapped color/shape; White as empty black circles.
+color_rsvp_geom_points <- function(d, size = 2.8) {
+  d_other <- d %>% dplyr::filter(as.character(text_color) != "White")
+  d_white <- d %>% dplyr::filter(as.character(text_color) == "White")
+  layers <- list()
+  if (nrow(d_other) > 0) {
+    layers[[length(layers) + 1L]] <- ggplot2::geom_point(data = d_other, size = size)
+  }
+  if (nrow(d_white) > 0) {
+    layers[[length(layers) + 1L]] <- ggplot2::geom_point(
+      data = d_white,
+      size = size,
+      shape = color_rsvp_white_shape,
+      color = "black",
+      stroke = 0.9
+    )
+  }
+  layers
 }
 
 color_rsvp_shape_scale <- function(participants) {
@@ -456,8 +547,29 @@ color_rsvp_shape_scale <- function(participants) {
     name = NULL,
     guide = ggplot2::guide_legend(
       ncol = color_rsvp_participant_legend_ncol(n),
-      override.aes = list(size = 1.8, colour = "black", alpha = 1)
+      override.aes = list(
+        size = color_rsvp_legend_point_size,
+        colour = "black",
+        alpha = 1
+      )
     )
+  )
+}
+
+# Tight participant-legend rows: lineheight / key height = 1.1 × text pt.
+color_rsvp_participant_legend_theme <- function() {
+  pt <- color_rsvp_legend_text_pt
+  ggplot2::theme(
+    legend.text = ggplot2::element_text(
+      size = pt,
+      hjust = 0,
+      lineheight = 1.1
+    ),
+    legend.key.size = grid::unit(0.66 * 4.5, "mm"),
+    legend.key.height = grid::unit(1.1 * pt, "pt"),
+    legend.key.width = grid::unit(1.1 * pt, "pt"),
+    legend.key.spacing.y = grid::unit(0, "pt"),
+    legend.spacing.y = grid::unit(2, "pt")
   )
 }
 
@@ -738,8 +850,19 @@ color_rsvp_title_offset_theme <- function() {
   )
 }
 
+# Plotmath: italic N with spaces around equals, e.g. italic(N) = 19
 color_rsvp_n_label <- function(n) {
-  tibble::tibble(label = paste0("N=", as.integer(n)))
+  tibble::tibble(label = paste0("italic(N)~\"=\"~", as.integer(n)))
+}
+
+color_rsvp_n_annotation <- function(n) {
+  ggpp::geom_text_npc(
+    data = color_rsvp_n_label(n),
+    mapping = ggplot2::aes(npcx = "left", npcy = "top", label = label),
+    inherit.aes = FALSE,
+    parse = TRUE,
+    size = 5
+  )
 }
 
 color_rsvp_theme <- function() {
@@ -748,6 +871,7 @@ color_rsvp_theme <- function() {
   # Offsets are finalized by color_rsvp_title_offset_theme() after that.
   ggplot2::theme_bw(base_size = 14) +
     color_rsvp_title_offset_theme() +
+    color_rsvp_participant_legend_theme() +
     ggplot2::theme(
       legend.position = "top",
       legend.box = "vertical",
@@ -768,7 +892,7 @@ plot_color_threshold_individual <- function(data_list, summary_list = NULL) {
     dplyr::filter(!is.na(text_color))
   if (nrow(d) == 0) return(NULL)
 
-  n_part <- dplyr::n_distinct(d$participant)
+  n_part <- color_rsvp_n_participants(d)
   ylim <- color_rsvp_log_limits(d$threshold_transparency)
 
   p <- ggplot2::ggplot(
@@ -782,13 +906,8 @@ plot_color_threshold_individual <- function(data_list, summary_list = NULL) {
     )
   ) +
     ggplot2::geom_line(color = "gray55", linewidth = 0.4, alpha = 0.8) +
-    ggplot2::geom_point(size = 2.8) +
-    ggpp::geom_text_npc(
-      data = color_rsvp_n_label(n_part),
-      mapping = ggplot2::aes(npcx = "left", npcy = "top", label = label),
-      inherit.aes = FALSE,
-      size = 5
-    ) +
+    color_rsvp_geom_points(d, size = 2.8) +
+    color_rsvp_n_annotation(n_part) +
     color_rsvp_scale_color() +
     color_rsvp_shape_scale(d$participant) +
     ggplot2::scale_y_log10(
@@ -801,7 +920,7 @@ plot_color_threshold_individual <- function(data_list, summary_list = NULL) {
     ggplot2::labs(
       subtitle = "Individual transparency vs text color",
       x = "Text color",
-      y = "Transparency"
+      y = "Threshold transparency"
     ) +
     color_rsvp_theme()
 
@@ -822,7 +941,7 @@ plot_color_threshold_geomean <- function(data_list, summary_list = NULL) {
     dplyr::filter(!is.na(text_color))
   if (nrow(d) == 0) return(NULL)
 
-  n_part <- dplyr::n_distinct(d$participant)
+  n_part <- color_rsvp_n_participants(d)
   summary_df <- d %>%
     dplyr::group_by(text_color) %>%
     dplyr::summarize(
@@ -858,18 +977,14 @@ plot_color_threshold_geomean <- function(data_list, summary_list = NULL) {
     )
   ) +
     ggplot2::geom_line(color = "gray40", linewidth = 0.6) +
+    # Points first so ±SE linerange is drawn in front and not hidden by the dot.
+    color_rsvp_geom_points(summary_df, size = 3.2) +
     ggplot2::geom_linerange(
       ggplot2::aes(ymin = y_lo, ymax = y_hi),
       linewidth = 0.6,
       color = "black"
     ) +
-    ggplot2::geom_point(size = 3.2) +
-    ggpp::geom_text_npc(
-      data = color_rsvp_n_label(n_part),
-      mapping = ggplot2::aes(npcx = "left", npcy = "top", label = label),
-      inherit.aes = FALSE,
-      size = 5
-    ) +
+    color_rsvp_n_annotation(n_part) +
     color_rsvp_scale_color() +
     ggplot2::scale_y_log10(
       limits = ylim,
@@ -881,7 +996,7 @@ plot_color_threshold_geomean <- function(data_list, summary_list = NULL) {
     ggplot2::labs(
       subtitle = "Geometric mean transparency vs text color",
       x = "Text color",
-      y = "Transparency"
+      y = "Threshold transparency"
     ) +
     color_rsvp_theme()
 
@@ -900,7 +1015,7 @@ plot_color_speed_normalized_individual <- function(data_list, summary_list = NUL
     dplyr::filter(!is.na(text_color))
   if (nrow(d) == 0) return(NULL)
 
-  n_part <- dplyr::n_distinct(d$participant)
+  n_part <- color_rsvp_n_participants(d)
   xlim <- color_rsvp_log_limits(d$normalized_transparency)
   ylim <- color_rsvp_log_limits(d$wpm)
 
@@ -915,13 +1030,8 @@ plot_color_speed_normalized_individual <- function(data_list, summary_list = NUL
     )
   ) +
     ggplot2::geom_line(linewidth = 0.35, alpha = 0.75) +
-    ggplot2::geom_point(size = 2.6) +
-    ggpp::geom_text_npc(
-      data = color_rsvp_n_label(n_part),
-      mapping = ggplot2::aes(npcx = "left", npcy = "top", label = label),
-      inherit.aes = FALSE,
-      size = 5
-    ) +
+    color_rsvp_geom_points(d, size = 2.6) +
+    color_rsvp_n_annotation(n_part) +
     color_rsvp_scale_color() +
     color_rsvp_shape_scale(d$participant) +
     ggplot2::scale_x_log10(
@@ -940,7 +1050,7 @@ plot_color_speed_normalized_individual <- function(data_list, summary_list = NUL
     ggplot2::annotation_logticks(sides = "lb") +
     ggplot2::labs(
       subtitle = "Individual RSVP speed vs\ntransparency / threshold transparency",
-      x = "Transparency /\nthreshold transparency",
+      x = "Transparency re threshold",
       y = "RSVP speed (word/min)"
     ) +
     color_rsvp_theme()
@@ -967,7 +1077,7 @@ plot_color_speed_normalized_geomean <- function(data_list, summary_list = NULL) 
     dplyr::filter(!is.na(text_color), !is.na(actual_transparency))
   if (nrow(d) == 0) return(NULL)
 
-  n_part <- dplyr::n_distinct(d$participant)
+  n_part <- color_rsvp_n_participants(d)
   summary_df <- d %>%
     dplyr::group_by(text_color, actual_transparency) %>%
     dplyr::summarize(
@@ -1006,18 +1116,14 @@ plot_color_speed_normalized_geomean <- function(data_list, summary_list = NULL) 
     )
   ) +
     ggplot2::geom_line(linewidth = 0.6) +
+    # Points first so ±SE linerange is drawn in front and not hidden by the dot.
+    color_rsvp_geom_points(summary_df, size = 3.2) +
     ggplot2::geom_linerange(
       ggplot2::aes(ymin = y_lo, ymax = y_hi),
       linewidth = 0.55,
       color = "black"
     ) +
-    ggplot2::geom_point(size = 3.2) +
-    ggpp::geom_text_npc(
-      data = color_rsvp_n_label(n_part),
-      mapping = ggplot2::aes(npcx = "left", npcy = "top", label = label),
-      inherit.aes = FALSE,
-      size = 5
-    ) +
+    color_rsvp_n_annotation(n_part) +
     color_rsvp_scale_color() +
     ggplot2::scale_x_log10(
       limits = xlim,
@@ -1035,7 +1141,7 @@ plot_color_speed_normalized_geomean <- function(data_list, summary_list = NULL) 
     ggplot2::annotation_logticks(sides = "lb") +
     ggplot2::labs(
       subtitle = "Geometric mean RSVP speed vs\ntransparency / threshold transparency",
-      x = "Transparency /\nthreshold transparency",
+      x = "Transparency re threshold",
       y = "RSVP speed (word/min)"
     ) +
     color_rsvp_theme()
@@ -1047,6 +1153,8 @@ plot_color_speed_normalized_geomean <- function(data_list, summary_list = NULL) 
 prepare_color_rsvp_residual_threshold <- function(data_list, summary_list = NULL) {
   empty <- tibble::tibble(
     participant = character(),
+    person_id = character(),
+    prolific_id = character(),
     text_color = character(),
     threshold_transparency = numeric(),
     geomean_threshold = numeric(),
@@ -1064,7 +1172,7 @@ prepare_color_rsvp_residual_threshold <- function(data_list, summary_list = NULL
     dplyr::ungroup() %>%
     dplyr::filter(is.finite(residual_threshold), residual_threshold > 0) %>%
     dplyr::select(
-      participant, text_color, threshold_transparency,
+      participant, person_id, prolific_id, text_color, threshold_transparency,
       geomean_threshold, residual_threshold
     )
 }
@@ -1074,6 +1182,8 @@ prepare_color_rsvp_residual_threshold <- function(data_list, summary_list = NULL
 prepare_color_rsvp_residual_speed <- function(data_list, summary_list = NULL) {
   empty <- tibble::tibble(
     participant = character(),
+    person_id = character(),
+    prolific_id = character(),
     text_color = character(),
     actual_transparency = numeric(),
     normalized_transparency = numeric(),
@@ -1096,7 +1206,7 @@ prepare_color_rsvp_residual_speed <- function(data_list, summary_list = NULL) {
       is.finite(normalized_transparency), normalized_transparency > 0
     ) %>%
     dplyr::select(
-      participant, text_color, actual_transparency,
+      participant, person_id, prolific_id, text_color, actual_transparency,
       normalized_transparency, wpm, geomean_wpm, residual_wpm
     )
 }
@@ -1113,7 +1223,7 @@ plot_color_threshold_residual <- function(data_list, summary_list = NULL) {
     dplyr::filter(!is.na(text_color))
   if (nrow(d) == 0) return(NULL)
 
-  n_part <- dplyr::n_distinct(d$participant)
+  n_part <- color_rsvp_n_participants(d)
   # At least 0.1–1 so 3 cm/decade matches the other color-transparency plots.
   ylim <- color_rsvp_residual_log_limits(d$residual_threshold)
 
@@ -1129,13 +1239,8 @@ plot_color_threshold_residual <- function(data_list, summary_list = NULL) {
   ) +
     ggplot2::geom_hline(yintercept = 1, linetype = "dashed", color = "gray50") +
     ggplot2::geom_line(color = "gray55", linewidth = 0.4, alpha = 0.8) +
-    ggplot2::geom_point(size = 2.8) +
-    ggpp::geom_text_npc(
-      data = color_rsvp_n_label(n_part),
-      mapping = ggplot2::aes(npcx = "left", npcy = "top", label = label),
-      inherit.aes = FALSE,
-      size = 5
-    ) +
+    color_rsvp_geom_points(d, size = 2.8) +
+    color_rsvp_n_annotation(n_part) +
     color_rsvp_scale_color() +
     color_rsvp_shape_scale(d$participant) +
     ggplot2::scale_y_log10(
@@ -1169,7 +1274,7 @@ plot_color_speed_normalized_residual <- function(data_list, summary_list = NULL)
     dplyr::filter(!is.na(text_color))
   if (nrow(d) == 0) return(NULL)
 
-  n_part <- dplyr::n_distinct(d$participant)
+  n_part <- color_rsvp_n_participants(d)
   xlim <- color_rsvp_log_limits(d$normalized_transparency)
   # At least 0.1–1 so 3 cm/decade matches the other color-transparency plots.
   ylim <- color_rsvp_residual_log_limits(d$residual_wpm)
@@ -1186,13 +1291,8 @@ plot_color_speed_normalized_residual <- function(data_list, summary_list = NULL)
   ) +
     ggplot2::geom_hline(yintercept = 1, linetype = "dashed", color = "gray50") +
     ggplot2::geom_line(linewidth = 0.35, alpha = 0.75) +
-    ggplot2::geom_point(size = 2.6) +
-    ggpp::geom_text_npc(
-      data = color_rsvp_n_label(n_part),
-      mapping = ggplot2::aes(npcx = "left", npcy = "top", label = label),
-      inherit.aes = FALSE,
-      size = 5
-    ) +
+    color_rsvp_geom_points(d, size = 2.6) +
+    color_rsvp_n_annotation(n_part) +
     color_rsvp_scale_color() +
     color_rsvp_shape_scale(d$participant) +
     ggplot2::scale_x_log10(
@@ -1211,7 +1311,7 @@ plot_color_speed_normalized_residual <- function(data_list, summary_list = NULL)
     ggplot2::annotation_logticks(sides = "lb") +
     ggplot2::labs(
       subtitle = "Residual reading speed vs\ntransparency / threshold transparency",
-      x = "Transparency /\nthreshold transparency",
+      x = "Transparency re threshold",
       y = "Residual reading speed"
     ) +
     color_rsvp_theme()
