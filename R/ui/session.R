@@ -21,12 +21,11 @@ sessionTab <- tabPanel(
         width = 3,
         offset = 5,
         div(
-          class = "latest-session-toggle",
-          style = "margin-top: 6px;",
+          class = "group-attempts-toggle",
           checkboxInput(
-            "latestSessionOnly",
-            "Latest session only",
-            value = FALSE
+            "groupByProlificSession",
+            "Group attempts by Prolific session",
+            value = TRUE
           )
         )
       )

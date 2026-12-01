@@ -231,8 +231,13 @@ shinyServer(function(input, output, session) {
     if (is.null(summary) || nrow(summary) == 0) {
       return(empty_summary_datatable())
     }
-    if (isTRUE(input$latestSessionOnly)) {
-      summary <- latest_sessions_per_participant(summary)
+    # Grouping defaults ON: one primary attempt per Prolific submission.
+    # Completion wins, otherwise use the latest-ended attempt. Turning grouping
+    # off exposes every retry/tab without changing plot or download data.
+    if (isTRUE(input$groupByProlificSession)) {
+      summary <- primary_sessions_per_submission(summary)
+    } else {
+      summary <- label_non_primary_attempts(summary)
     }
     prolific_id <- unique(summary$`Prolific participant ID`)
     render_summary_datatable(summary, prolific_id)
@@ -823,8 +828,9 @@ shinyServer(function(input, output, session) {
       )
     },
     content = function(filename) {
-      
-      openxlsx::write.xlsx(summary_table(), file = filename)
+      # Full attempt history for analysis: primary keeps Prolific fields;
+      # non-primary attempts retain the historical Analyzer marker.
+      openxlsx::write.xlsx(label_non_primary_attempts(summary_table()), file = filename)
     }
   )
   
@@ -843,7 +849,11 @@ shinyServer(function(input, output, session) {
       rmarkdown::render(
         tempReport,
         output_file = file,
-        params = list(data = summary_table() %>% mutate(experiment = experiment_names())),
+        params = list(
+          data = label_non_primary_attempts(summary_table()) %>%
+            mutate(experiment = experiment_names()),
+          instruction = instruction_export
+        ),
         envir = new.env(parent = globalenv())
       )
     }

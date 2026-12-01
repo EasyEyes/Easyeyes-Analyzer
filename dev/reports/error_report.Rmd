@@ -50,6 +50,7 @@
 
 params:
   data: NA
+  instruction: NA
 title: "`r if (is.null(params$data) || nrow(params$data) == 0) 'error report' else paste(unique(params$data$experiment), collapse='-')`"
 output: html_document
 ---
@@ -68,7 +69,7 @@ library(ggplot2)
 </style>
 ```
 
-`r instruction`
+`r if (is.null(params$instruction) || is.na(params$instruction)) instruction else params$instruction`
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = FALSE, inlcude = FALSE, warning=FALSE)

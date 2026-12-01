@@ -633,6 +633,16 @@ first_sorted <- function(x, default = NA) {
   sort(x)[[1]]
 }
 
+# A terminal TRUE outranks every earlier blank/FALSE value in the same file.
+# first_sorted() is unsuitable here: logical FALSE sorts before TRUE.
+any_true <- function(x) {
+  if (is.logical(x)) {
+    return(any(x, na.rm = TRUE))
+  }
+  values <- tolower(trimws(as.character(x)))
+  any(values %in% c("true", "t", "1"), na.rm = TRUE)
+}
+
 # Prefer a non-NA unique screen dim when several exist (legacy).
 pick_screen_dim <- function(x) {
   u <- unique(x)
@@ -799,16 +809,26 @@ ensure_columns <- function(t, file_name = NULL) {
   }
 
   # Session-level scalars: scan each metadata column once, then broadcast.
+  # `date` remains the first saved event for backward-compatible joins;
+  # attemptEnd preserves the last event for latest-ended ordering.
+  date_from_name <- extract_date_from_filename(file_name)
   date_val <- first_non_empty(t$date, "")
   # Incomplete / errored CSVs may lack a usable date column; fall back to the
   # timestamp embedded in the Pavlovia filename (Prolific or non-Prolific shape).
   if (is.null(date_val) || is.na(date_val) || !nzchar(as.character(date_val))) {
-    date_from_name <- extract_date_from_filename(file_name)
     if (nzchar(date_from_name)) {
       date_val <- date_from_name
     } else {
       date_val <- ""
     }
+  }
+  raw_dates <- as.character(t$date)
+  parsed_dates <- suppressWarnings(parse_pavlovia_date(raw_dates))
+  valid_dates <- which(!is.na(parsed_dates))
+  attempt_end_val <- date_val
+  if (length(valid_dates) > 0) {
+    best_date_index <- valid_dates[[which.max(parsed_dates[valid_dates])]]
+    attempt_end_val <- raw_dates[[best_date_index]]
   }
   device_system <- first_non_empty(t$deviceSystem, "")
   device_system_family <- str_replace_all(
@@ -834,6 +854,7 @@ ensure_columns <- function(t, file_name = NULL) {
   }
 
   t$date <- date_val
+  t$attemptEnd <- attempt_end_val
   t$rulerLength <- first_non_empty(t$rulerLength)
   t$rulerUnit <- first_non_empty(t$rulerUnit, "")
   t$deviceMemoryGB <- first_sorted(t$deviceMemoryGB)
@@ -843,7 +864,7 @@ ensure_columns <- function(t, file_name = NULL) {
     t$viewingDistanceWhichPoint, ""
   )
   t$distanceObjectCm <- first_sorted(t$distanceObjectCm)
-  t$experimentCompleteBool <- first_sorted(t$experimentCompleteBool)
+  t$experimentCompleteBool <- any_true(t$experimentCompleteBool)
   t$calibrateTrackDistance <- first_non_empty(t$calibrateTrackDistance, "")
   t$`_calibrateTrackDistance` <- first_non_empty(
     t$`_calibrateTrackDistance`, ""

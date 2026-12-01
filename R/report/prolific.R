@@ -19,13 +19,10 @@ source("R/utils/formSpree.R")
 # Display rules:
 #   1. Join prolific.csv fields onto every summary row that shares the Prolific
 #      participant + session IDs (Status, Completion code, min, Age, Sex, …).
-#   2. "Tried again" (Shiny label, mixed case — not from Prolific):
-#      If and only if there is a *later Pavlovia session* for the same Prolific
-#      session (same Prolific participant ID + ProlificSessionID, later `date`),
-#      set BOTH ProlificStatus and Completion code to "Tried again" on the
-#      earlier Pavlovia session's rows.
-#      Do NOT invent "Tried again" merely because Completion code / status is
-#      blank in prolific.csv (a single session with blank code stays blank).
+#      These are SUBMISSION-level facts and remain verbatim on every attempt.
+#   2. EasyEyes `ok` and raw error/warning fields remain ATTEMPT-level facts.
+#      Never invent a Prolific status such as "Tried again", and never let a
+#      later empty tab overwrite or revoke another attempt's completion.
 #   3. FormSpree is fetched and filtered below but is not joined into `t` here.
 # =============================================================================
 
@@ -153,7 +150,7 @@ read_prolific <- function(fileProlific) {
 #   ProlificStatus, Completion code, prolificMin, Age, Sex, Nationality
 # (then renamed for the UI: Prolific status, Prolific min, Prolific session ID, …).
 #
-# See file-header comment for "Tried again" rule.
+# See the file-header comment for submission/attempt ownership.
 combineProlific <- function(prolificData, summary_table, pretest){
 
   if (is.null(prolificData) | nrow(prolificData) == 0) {
@@ -200,46 +197,6 @@ combineProlific <- function(prolificData, summary_table, pretest){
       )
   }
 
-  # "Tried again" only when a later Pavlovia session exists for the same
-  # Prolific session — never merely because Completion code / status is blank.
-  latest_pavlovia <- t %>%
-    filter(
-      !is.na(ProlificSessionID),
-      ProlificSessionID != "",
-      !is.na(`Pavlovia session ID`),
-      `Pavlovia session ID` != ""
-    ) %>%
-    mutate(
-      .date_order = suppressWarnings(
-        lubridate::parse_date_time(date, orders = c("b d Y HMS", "ymdHMS"), quiet = TRUE)
-      )
-    ) %>%
-    group_by(`Prolific participant ID`, ProlificSessionID) %>%
-    slice_max(order_by = .date_order, n = 1, with_ties = FALSE) %>%
-    ungroup() %>%
-    select(
-      `Prolific participant ID`,
-      ProlificSessionID,
-      latest_pavlovia = `Pavlovia session ID`
-    )
-
-  if (nrow(latest_pavlovia) > 0) {
-    t <- t %>%
-      left_join(
-        latest_pavlovia,
-        by = c("Prolific participant ID", "ProlificSessionID")
-      ) %>%
-      mutate(
-        .tried_again = !is.na(latest_pavlovia) &
-          !is.na(ProlificSessionID) &
-          ProlificSessionID != "" &
-          as.character(`Pavlovia session ID`) != as.character(latest_pavlovia),
-        `Completion code` = ifelse(.tried_again, "Tried again", `Completion code`),
-        ProlificStatus = ifelse(.tried_again, "Tried again", ProlificStatus)
-      ) %>%
-      select(-latest_pavlovia, -.tried_again)
-  }
-  
   # Display names for the Sessions table / downloads.
   t <- t %>%
     rename('Prolific session ID' = 'ProlificSessionID',
@@ -278,7 +235,8 @@ combineProlific <- function(prolificData, summary_table, pretest){
              Loudspeaker, Microphone, Age, Sex, Nationality, comment, fontSizePx, fixationXYPx,
              fontMaxPx, viewingDistanceCm, fontRenderMaxPx, heapLimitMB, heapTotalAvgMB,
              mustTrackSec, longTaskSec, goodTrials, badTrials, WebGLVersion,
-             maxTextureSize, maxViewportSize, WebGLUnmaskedRenderer, snapshotsLink, cameraAttempt)
+             maxTextureSize, maxViewportSize, WebGLUnmaskedRenderer, snapshotsLink, cameraAttempt,
+             `Attempt end`)
   return(t)
 }
 
