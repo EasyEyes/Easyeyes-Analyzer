@@ -40,6 +40,7 @@ source("R/utils/read_json.R")
 source("R/utils/formSpree.R")
 source("R/utils/utility.R")
 source("R/utils/anova_by_font.R")
+source("R/utils/color_rsvp_separability.R")
 source("R/utils/language.R")
 
 source("R/server/sound_server.R")

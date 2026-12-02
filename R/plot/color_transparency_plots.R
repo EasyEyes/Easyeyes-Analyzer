@@ -1322,6 +1322,18 @@ plot_color_speed_normalized_residual <- function(data_list, summary_list = NULL)
 }
 
 plot_color_transparency_plots <- function(data_list, summary_list = NULL) {
+  sep_analysis <- if (exists("analyze_color_rsvp_separability", mode = "function")) {
+    analyze_color_rsvp_separability(data_list, summary_list)
+  } else {
+    NULL
+  }
+  sep_plots <- if (!is.null(sep_analysis) &&
+                    exists("plot_color_rsvp_separability_all", mode = "function")) {
+    plot_color_rsvp_separability_all(sep_analysis)
+  } else {
+    list(M1 = NULL, M2 = NULL, M3 = NULL, M4 = NULL)
+  }
+
   list(
     threshold_individual = plot_color_threshold_individual(data_list, summary_list),
     threshold_geomean = plot_color_threshold_geomean(data_list, summary_list),
@@ -1334,6 +1346,11 @@ plot_color_transparency_plots <- function(data_list, summary_list = NULL) {
     ),
     speed_normalized_residual = plot_color_speed_normalized_residual(
       data_list, summary_list
-    )
+    ),
+    separability_m1 = sep_plots$M1,
+    separability_m2 = sep_plots$M2,
+    separability_m3 = sep_plots$M3,
+    separability_m4 = sep_plots$M4,
+    separability_analysis = sep_analysis
   )
 }

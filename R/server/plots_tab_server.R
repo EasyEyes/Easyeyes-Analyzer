@@ -608,6 +608,22 @@ register_plots_tab_server <- function(output,
         plot = color_transparency$speed_normalized_residual,
         fname = "color-rsvp-speed-vs-normalized-transparency-residual"
       ),
+      list(
+        plot = color_transparency$separability_m1,
+        fname = "color-rsvp-separability-pred-vs-actual-M1"
+      ),
+      list(
+        plot = color_transparency$separability_m2,
+        fname = "color-rsvp-separability-pred-vs-actual-M2"
+      ),
+      list(
+        plot = color_transparency$separability_m3,
+        fname = "color-rsvp-separability-pred-vs-actual-M3"
+      ),
+      list(
+        plot = color_transparency$separability_m4,
+        fname = "color-rsvp-separability-pred-vs-actual-M4"
+      ),
       list(plot = aud_plots$scatter, fname = 'auditory-crowding-melody-db-vs-crowding-threshold'),
       list(plot = test_retest_plots$reading, fname = 'retest-test-reading'),
       list(plot = test_retest_plots$pCrowding, fname = 'retest-test-peripheral-crowding'),

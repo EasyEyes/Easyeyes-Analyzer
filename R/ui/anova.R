@@ -56,6 +56,33 @@ anovaTabUI <- function(id) {
         tableOutput(ns("comfortPairwise"))
       ),
       column(6)
+    ),
+    hr(),
+    fluidRow(
+      column(
+        12,
+        h3("ColorRSVP transparency separability"),
+        p(paste(
+          "Leave-one-out color and observer factors on log10(threshold).",
+          "Models M1–M4; coefficient SEs clustered by observer (CR1).",
+          "Thresholds > 1 are excluded. White is included when present in the data.",
+          "Predicted-vs-actual plots for M1–M4 are on the Plots tab."
+        )),
+        div(
+          style = "max-height: 8em; overflow: auto; white-space: pre-wrap; word-break: break-word; font-family: monospace; font-size: 12px; background: #f7f7f7; padding: 8px; border: 1px solid #ddd;",
+          verbatimTextOutput(ns("colorRsvpSepFootnote"))
+        ),
+        h4("Model fit (R², AIC, RMSE)"),
+        tableOutput(ns("colorRsvpSepMetrics")),
+        h4("Coefficients (clustered SE, 95% CI, p)"),
+        div(
+          style = "max-height: 22em; overflow: auto;",
+          tableOutput(ns("colorRsvpSepCoefs"))
+        ),
+        h4("Model comparisons (nested OLS ANOVA)"),
+        p("M1 vs M2: interaction; M2 vs M3 / M2 vs M4: both factors needed?"),
+        tableOutput(ns("colorRsvpSepComparisons"))
+      )
     )
   )
 }

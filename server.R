@@ -469,6 +469,9 @@ shinyServer(function(input, output, session) {
     "anova",
     df_list = df_list,
     experiment_names = experiment_names,
+    data_list = reactive(if (!is.null(files())) files()$data_list else NULL),
+    summary_list = reactive(if (!is.null(files())) files()$summary_list else NULL),
+    tab_active = reactive(identical(input$navbar, "Anova")),
     app_profiler = app_profiler
   )
 

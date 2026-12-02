@@ -1141,9 +1141,12 @@ apply_direct_png_theme <- function(plot,
       legend.margin = ggplot2::margin(t = 0, r = 10, b = 4, l = 0),
       legend.box.margin = ggplot2::margin(t = 0, r = 8, b = 2, l = 0),
       plot.margin = ggplot2::margin(
-        t = 0.15, r = 0.7, b = 0.15, l = 0.2, unit = "inch"
+        t = 0.15, r = 0.7, b = 0.55, l = 0.2, unit = "inch"
       ),
-      plot.caption = ggplot2::element_text(size = 10)
+      plot.caption = ggplot2::element_text(
+        size = 8, hjust = 0, lineheight = 1.15
+      ),
+      plot.caption.position = "plot"
     )
     if (exists("color_rsvp_participant_legend_theme", mode = "function")) {
       png_plot <- png_plot + color_rsvp_participant_legend_theme()
