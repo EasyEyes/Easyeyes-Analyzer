@@ -1008,7 +1008,7 @@ Allard, R., & Faubert, J. (2008). The noisy-bit method for digital displays: Con
 https://link.springer.com/content/pdf/10.3758/BRM.40.3.735"
 _screenFloat16Bool,"_screenFloat16Bool (default FALSE). Float16 precision. This was harder than _screenColorSpace. There were three 8-bit chokepoints in the render path (places where a color value is quantized to 8 bits per channel), and screenFloat16Bool bypasses  all three. The backbuffer itself becomes RGBA16F via gl.drawingBufferStorage. 
 
-Requires Chromium 122+. We should check for the browser features need. It's messy to check for browser version, because new versions appear every week. We should check for the specific capability that we need, so we support new browsers as soon as they're released.
+Requires Chromium 122+. We should check for the needed browser features. It's messy to check for browser version, because new versions appear every week. We should check for the specific capability that we need, so that we'll support new browsers as soon as they're released.
 
 1. PIXI's intermediate filter textures default to 8-bit, which would silently re-quantize anything passing through the filter. We overcome that by re-type them to HALF_FLOAT. 
 
@@ -2280,7 +2280,9 @@ Each target tested on the response screen counts as a Quest trial. There is one 
 
 PLEASE REMOVE THIS RESTRICTION. Currently must be consistent across rsvpReading conditions within a block due to implementation restrictions. Let us know if that's a problem."
 rsvpReadingRequireUniqueWordsBool,"If rsvpReadingRequireUniqueWordsBool is TRUE, only select words for the target sequence and foil words which have not yet been used as a target or foil. If FALSE, draw words directly from the corpus, even if those words have already been used in this condition."
-rsvpReadingSpeechTimeoutSec,"rsvpReadingSpeechMaxBeyondSec (default 2??) Maximum duration of recording beyond the final RSVP word.
+rsvpReadingSpeechFinishPhrase,"rsvpReadingSpeechFinishPhrase (default ""Quit"") specifies the spoken phrase that the participant can use to end their response. Any words they said before the phrase are scored normally. The scientist can set the phrase in the response language."
+rsvpReadingSpeechSilenceSec,rsvpReadingSpeechSilenceSec (default 8) ends the spoken response after this much consecutive silence following the last displayed word. This applies both when the participant says nothing and when they stop after a partial answer. The silence timer restarts if they speak again.
+rsvpReadingSpeechTimeoutSec,"rsvpReadingSpeechMaxBeyondSec (default 20) Maximum duration of recording beyond the final RSVP word.
 When should EasyEyes decide that the participant has finished responding to the trial?
 EasyEyes uses provider speech/silence detection. Recording starts at the beginning of the RSVP presentation, and the provider finds the end by detecting a pause in speech. ElevenLabs supports VAD-based automatic commits and has a default silence threshold of 1.5 s. Deepgram similarly uses VAD/endpointing and lets us configure the required silence duration.
 I currently use about 1.5 s of silence. If an endpoint happens while the RSVP words are still being displayed, it's ignored, and EasyEyes keeps recording. 
