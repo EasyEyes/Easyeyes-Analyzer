@@ -13,12 +13,7 @@ anovaTabServer <- function(id,
       })
     })
 
-    # Only run ColorRSVP separability while the ANOVA tab is visible.
-    # Returns a lean payload (no lm model environments) for tables.
-    color_rsvp_sep <- reactive({
-      if (is.function(tab_active) && !isTRUE(tab_active())) {
-        return(NULL)
-      }
+    compute_color_rsvp_sep <- function() {
       if (is.null(data_list)) return(NULL)
       dl <- tryCatch(data_list(), error = function(e) NULL)
       if (is.null(dl) || length(dl) == 0) return(NULL)
@@ -27,12 +22,84 @@ anovaTabServer <- function(id,
       } else {
         NULL
       }
+      color_rsvp_separability_ui_payload(
+        analyze_color_rsvp_separability(dl, sm)
+      )
+    }
+
+    # Only run ColorRSVP separability while the ANOVA tab is visible.
+    # Returns a lean payload (no lm model environments) for tables.
+    color_rsvp_sep <- reactive({
+      if (is.function(tab_active) && !isTRUE(tab_active())) {
+        return(NULL)
+      }
       app_profile_time(app_profiler, "ColorRSVP separability", {
-        color_rsvp_separability_ui_payload(
-          analyze_color_rsvp_separability(dl, sm)
-        )
+        compute_color_rsvp_sep()
       })
     })
+
+    write_color_rsvp_sep_txt <- function(file, sep) {
+      buf <- new.env(parent = emptyenv())
+      buf$txt <- character()
+      add <- function(...) {
+        buf$txt <- c(buf$txt, paste0(...))
+      }
+      add_df <- function(df) {
+        buf$txt <- c(
+          buf$txt,
+          capture.output(print(as.data.frame(df), row.names = FALSE))
+        )
+      }
+
+      add("Color RSVP Transparency Separability")
+      add("")
+
+      if (is.null(sep) || !isTRUE(sep$ok)) {
+        add("No Color RSVP Transparency Separability data available.")
+        writeLines(buf$txt, file, useBytes = TRUE)
+        return(invisible(NULL))
+      }
+
+      add(sep$footnote)
+      add(paste0(
+        "Excluded thresholds > 1: ", sep$prep$n_excluded_gt1,
+        " / ", sep$prep$n_before_gt1, "."
+      ))
+      add(paste0("Participants (N): ", sep$prep$n_participants, "."))
+      if (!is.null(sep$se_method)) {
+        add(paste0("SE method: ", sep$se_method, "."))
+      }
+
+      met <- color_rsvp_separability_metrics_table(sep)
+      add("")
+      add("=== Model fit (R², AIC, RMSE) ===")
+      if (!is.null(met) && nrow(met) > 0) {
+        add_df(met)
+      } else {
+        add("(none)")
+      }
+
+      coefs <- color_rsvp_separability_coef_table(sep)
+      add("")
+      add("=== Coefficients (clustered SE, 95% CI, p) ===")
+      if (!is.null(coefs) && nrow(coefs) > 0) {
+        add_df(coefs)
+      } else {
+        add("(none)")
+      }
+
+      cmp <- color_rsvp_separability_comparison_table(sep)
+      add("")
+      add("=== Model comparisons (nested OLS ANOVA) ===")
+      if (!is.null(cmp) && nrow(cmp) > 0) {
+        add_df(cmp)
+      } else {
+        add("(none)")
+      }
+
+      writeLines(buf$txt, file, useBytes = TRUE)
+      invisible(NULL)
+    }
 
     safe_anova_summary_df <- function(measure) {
       if (is.null(measure) || is.null(measure$summary)) return(NULL)
@@ -99,11 +166,14 @@ anovaTabServer <- function(id,
         }
         return(as.character(msg)[1])
       }
-      paste0(
-        a$footnote, "\n",
-        "Excluded thresholds > 1: ", a$prep$n_excluded_gt1,
-        " / ", a$prep$n_before_gt1,
-        ". Participants (N): ", a$prep$n_participants, "."
+      paste(
+        a$footnote,
+        paste0(
+          "Excluded thresholds > 1: ", a$prep$n_excluded_gt1,
+          " / ", a$prep$n_before_gt1, "."
+        ),
+        paste0("Participants (N): ", a$prep$n_participants, "."),
+        sep = "\n"
       )
     })
 
@@ -211,18 +281,29 @@ anovaTabServer <- function(id,
           }
         }
 
-        sep <- tryCatch(color_rsvp_sep(), error = function(e) NULL)
+        # Append Color RSVP separability pages when available.
+        sep <- tryCatch({
+          cached <- color_rsvp_sep()
+          if (!is.null(cached)) cached else compute_color_rsvp_sep()
+        }, error = function(e) NULL)
         if (!is.null(sep) && isTRUE(sep$ok)) {
+          # Continue in the same PDF: draw_color_rsvp_sep_pdf opens its own
+          # device, so inline the pages here instead.
           grid.newpage()
           grid.text(
-            "ColorRSVP transparency separability",
+            "Color RSVP Transparency Separability",
             x = 0.5, y = 0.96,
             gp = gpar(fontsize = 14, fontface = "bold"),
             just = "center"
           )
           grid.text(
-            sep$footnote,
-            x = 0.05, y = 0.88,
+            paste0(
+              sep$footnote, "\n",
+              "Excluded thresholds > 1: ", sep$prep$n_excluded_gt1,
+              " / ", sep$prep$n_before_gt1,
+              ". Participants (N): ", sep$prep$n_participants, "."
+            ),
+            x = 0.05, y = 0.90,
             gp = gpar(fontsize = 7),
             just = c("left", "top")
           )
@@ -236,8 +317,12 @@ anovaTabServer <- function(id,
                 colhead = list(fg_params = list(cex = 0.55, fontface = "bold"))
               )
             )
-            grid.text("Model fit", x = 0.5, y = 0.62, gp = gpar(fontsize = 11, fontface = "bold"))
-            vp <- viewport(x = 0.5, y = 0.48, width = 0.95, height = 0.22)
+            grid.text(
+              "Model fit (R², AIC, RMSE)",
+              x = 0.5, y = 0.68,
+              gp = gpar(fontsize = 11, fontface = "bold")
+            )
+            vp <- viewport(x = 0.5, y = 0.55, width = 0.95, height = 0.20)
             pushViewport(vp)
             grid.draw(g)
             popViewport()
@@ -254,20 +339,19 @@ anovaTabServer <- function(id,
             )
             grid.text(
               "Model comparisons (nested OLS ANOVA)",
-              x = 0.5, y = 0.28,
+              x = 0.5, y = 0.38,
               gp = gpar(fontsize = 11, fontface = "bold")
             )
-            vp2 <- viewport(x = 0.5, y = 0.16, width = 0.95, height = 0.18)
+            vp2 <- viewport(x = 0.5, y = 0.26, width = 0.95, height = 0.18)
             pushViewport(vp2)
             grid.draw(g2)
             popViewport()
           }
-
           coefs <- color_rsvp_separability_coef_table(sep)
           if (!is.null(coefs) && nrow(coefs) > 0) {
             grid.newpage()
             grid.text(
-              "ColorRSVP separability coefficients (clustered SE)",
+              "Coefficients (clustered SE, 95% CI, p)",
               x = 0.5, y = 0.96,
               gp = gpar(fontsize = 13, fontface = "bold")
             )
@@ -275,11 +359,11 @@ anovaTabServer <- function(id,
               as.data.frame(coefs),
               rows = NULL,
               theme = ttheme_default(
-                core = list(fg_params = list(cex = 0.5)),
-                colhead = list(fg_params = list(cex = 0.5, fontface = "bold"))
+                core = list(fg_params = list(cex = 0.55)),
+                colhead = list(fg_params = list(cex = 0.55, fontface = "bold"))
               )
             )
-            vp3 <- viewport(x = 0.5, y = 0.5, width = 0.95, height = 0.85)
+            vp3 <- viewport(x = 0.5, y = 0.48, width = 0.96, height = 0.88)
             pushViewport(vp3)
             grid.draw(g3)
             popViewport()
@@ -288,6 +372,23 @@ anovaTabServer <- function(id,
 
         dev.off()
       }
+    )
+
+    output$downloadColorRsvpSeparability <- downloadHandler(
+      filename = function() {
+        paste0(
+          get_short_experiment_name(experiment_names()),
+          "color-rsvp-transparency-separability.txt"
+        )
+      },
+      content = function(file) {
+        sep <- tryCatch({
+          cached <- color_rsvp_sep()
+          if (!is.null(cached)) cached else compute_color_rsvp_sep()
+        }, error = function(e) NULL)
+        write_color_rsvp_sep_txt(file, sep)
+      },
+      contentType = "text/plain; charset=utf-8"
     )
   })
 }

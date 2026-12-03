@@ -316,13 +316,19 @@ analyze_color_rsvp_separability <- function(data_list, summary_list = NULL) {
     })
   }
 
-  footnote <- paste0(
-    "DV = log10(transparency threshold). Color/observer factors are leave-one-out ",
-    "means on log10 scale (observer factor = mean residual vs color factor, ",
-    "excluding the current color). Coefficient SEs/CIs/p-values use ",
-    "observer-clustered robust SEs (CR1). Thresholds > 1 excluded: ",
-    prep$n_excluded_gt1, " of ", prep$n_before_gt1, ". Colors: ",
-    paste(prep$colors_used, collapse = ", "), "."
+  footnote <- paste(
+    "DV = log10(transparency threshold).",
+    paste0(
+      "Color/observer factors are leave-one-out means on log10 scale ",
+      "(observer factor = mean residual vs color factor, excluding the current color)."
+    ),
+    "Coefficient SEs/CIs/p-values use observer-clustered robust SEs (CR1).",
+    paste0(
+      "Thresholds > 1 excluded: ",
+      prep$n_excluded_gt1, " of ", prep$n_before_gt1, "."
+    ),
+    paste0("Colors: ", paste(prep$colors_used, collapse = ", "), "."),
+    sep = "\n"
   )
 
   list(

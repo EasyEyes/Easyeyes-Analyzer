@@ -467,4 +467,17 @@ span.warning-has-explanation {
   font-weight: 600;
 }
 
+/* Color RSVP separability footnote: wrap fully, no scroll box */
+.color-rsvp-sep-footnote,
+.color-rsvp-sep-footnote pre.shiny-text-output {
+  white-space: pre-wrap !important;
+  word-break: break-word;
+  overflow: visible !important;
+  max-height: none !important;
+  margin: 0;
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+
 

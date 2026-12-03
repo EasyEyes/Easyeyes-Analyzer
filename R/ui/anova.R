@@ -61,22 +61,33 @@ anovaTabUI <- function(id) {
     fluidRow(
       column(
         12,
-        h3("ColorRSVP transparency separability"),
+        h3("Color RSVP Transparency Separability"),
         p(paste(
           "Leave-one-out color and observer factors on log10(threshold).",
           "Models M1–M4; coefficient SEs clustered by observer (CR1).",
           "Thresholds > 1 are excluded. White is included when present in the data.",
           "Predicted-vs-actual plots for M1–M4 are on the Plots tab."
         )),
+        downloadButton(
+          ns("downloadColorRsvpSeparability"),
+          "Download Color RSVP Transparency Separability"
+        ),
+        br(), br(),
         div(
-          style = "max-height: 8em; overflow: auto; white-space: pre-wrap; word-break: break-word; font-family: monospace; font-size: 12px; background: #f7f7f7; padding: 8px; border: 1px solid #ddd;",
-          verbatimTextOutput(ns("colorRsvpSepFootnote"))
+          class = "color-rsvp-sep-footnote",
+          style = paste(
+            "white-space: pre-wrap; overflow: visible; max-height: none;",
+            "word-break: break-word; font-family: monospace; font-size: 12px;",
+            "line-height: 1.45; background: #f7f7f7; padding: 10px 12px;",
+            "border: 1px solid #ddd;"
+          ),
+          verbatimTextOutput(ns("colorRsvpSepFootnote"), placeholder = FALSE)
         ),
         h4("Model fit (R², AIC, RMSE)"),
         tableOutput(ns("colorRsvpSepMetrics")),
         h4("Coefficients (clustered SE, 95% CI, p)"),
         div(
-          style = "max-height: 22em; overflow: auto;",
+          style = "overflow: visible; max-height: none;",
           tableOutput(ns("colorRsvpSepCoefs"))
         ),
         h4("Model comparisons (nested OLS ANOVA)"),
