@@ -31,7 +31,8 @@ empty_reading_thresholds <- function() {
     readingNumberOfQuestions = numeric(),
     trial = integer(),
     wordPerMin = numeric(),
-    log_WPM = numeric()
+    log_WPM = numeric(),
+    session_index = integer()
   )
 }
 
@@ -263,6 +264,204 @@ comparison_rating_font <- function(font) {
   value
 }
 
+# Ordinary reading conditions are named "reading ...".
+# Beauty evaluation is also targetKind "reading", but its conditionName is
+# "beauty-*" and it is one sample page, not the four-page reading test.
+is_ordinary_reading_condition <- function(conditionName) {
+  cn <- tolower(trimws(as.character(conditionName)))
+  nzchar(cn) &
+    !is.na(cn) &
+    grepl("^reading\\b", cn) &
+    !grepl("beauty|practice|q&a", cn)
+}
+
+# Fastest real page in the 2025 and 2026 Persian archives is under 2000 wpm.
+# Space-bar flips are thousands of words/min. Stalls fall under ~30 wpm.
+ordinary_reading_wpm_ceiling <- 2000
+
+# Page rows for one session file. Drops beauty / Q&A / practice.
+# Keeps ordinary reading even when readingPages is -1 (2026 files), which the
+# old readingPages > 1 gate discarded.
+# A font whose pages were mostly flipped through is dropped entirely, so one
+# slow first page cannot be averaged with a real administration of that font.
+ordinary_reading_pages_from_trials <- function(df) {
+  empty <- empty_reading_thresholds() %>% select(-session_index)
+  needed <- c(
+    "experiment", "date", "block_condition", "participant", "conditionName", "font",
+    "readingPages", "readingPageWords", "readingPageDurationOnsetToOffsetSec",
+    "targetKind", "thresholdParameter", "readingNumberOfQuestions"
+  )
+  if (!is.data.frame(df) || nrow(df) < 1 || !all(needed %in% names(df))) {
+    return(empty)
+  }
+
+  pages <- df %>%
+    select(all_of(needed)) %>%
+    mutate(
+      readingPages = suppressWarnings(as.numeric(readingPages)),
+      readingPageWords = suppressWarnings(as.numeric(readingPageWords)),
+      readingPageDurationOnsetToOffsetSec = suppressWarnings(
+        as.numeric(readingPageDurationOnsetToOffsetSec)
+      ),
+      conditionName = as.character(conditionName),
+      font = trimws(as.character(font)),
+      .ordinary = is_ordinary_reading_condition(conditionName),
+      .multi = is.finite(readingPages) & readingPages > 1,
+      .blocked = grepl("beauty|practice|^q&a|q&a", conditionName, ignore.case = TRUE)
+    ) %>%
+    filter(
+      targetKind == "reading",
+      !is.na(font), font != "",
+      !.blocked,
+      .ordinary | .multi
+    )
+  if (nrow(pages) == 0) return(empty)
+
+  # One file is one administration. Fill a blank date so it does not split
+  # the space-bar check into a "good" page and a flipped page.
+  pages$date <- as.character(pages$date)
+  date_known <- pages$date[!is.na(pages$date) & nzchar(pages$date)]
+  if (length(date_known) > 0) {
+    blank_date <- is.na(pages$date) | !nzchar(pages$date)
+    pages$date[blank_date] <- date_known[[1]]
+  }
+
+  pages <- pages %>%
+    group_by(experiment, date, participant, block_condition, conditionName, font) %>%
+    mutate(trial = row_number()) %>%
+    ungroup() %>%
+    mutate(
+      .raw_wpm = as.numeric(ifelse(
+        trial < 3 & tolower(participant) %in% englishChild$participant,
+        9.5 / readingPageDurationOnsetToOffsetSec * 60,
+        readingPageWords / readingPageDurationOnsetToOffsetSec * 60
+      )),
+      .attempted = is.finite(readingPageWords) & readingPageWords > 0 &
+        is.finite(readingPageDurationOnsetToOffsetSec) &
+        readingPageDurationOnsetToOffsetSec > 0,
+      wordPerMin = ifelse(
+        is.finite(.raw_wpm) &
+          .raw_wpm >= 30 &
+          .raw_wpm <= ordinary_reading_wpm_ceiling &
+          is.finite(readingPageDurationOnsetToOffsetSec) &
+          readingPageDurationOnsetToOffsetSec > 0.2,
+        .raw_wpm,
+        NA_real_
+      ),
+      .valid = is.finite(wordPerMin)
+    )
+
+  admin_ok <- pages %>%
+    group_by(participant, date, conditionName, font) %>%
+    summarize(
+      n_attempt = sum(.attempted, na.rm = TRUE),
+      n_valid = sum(.valid, na.rm = TRUE),
+      .groups = "drop"
+    ) %>%
+    filter(n_valid > 0, n_valid * 2 >= n_attempt)
+
+  pages %>%
+    inner_join(
+      admin_ok %>% select(participant, date, conditionName, font),
+      by = c("participant", "date", "conditionName", "font")
+    ) %>%
+    filter(.valid) %>%
+    mutate(log_WPM = log10(wordPerMin)) %>%
+    select(all_of(names(empty)))
+}
+
+# session_index → pre / training / post, using the Persian status spreadsheet.
+# Empty when that spreadsheet (or its reader) is not available.
+longitudinal_phase_by_session <- function(data_list, pretest = NULL, status_path = NULL) {
+  empty <- tibble::tibble(
+    session_index = integer(),
+    phase = character(),
+    person_id = character()
+  )
+  if (!exists("build_persian_session_meta", mode = "function")) return(empty)
+  if (is.null(data_list) || length(data_list) == 0) return(empty)
+  meta <- tryCatch(
+    build_persian_session_meta(
+      data_list,
+      pretest = pretest,
+      status_path = if (is.null(status_path)) {
+        default_persian_status_path()
+      } else {
+        status_path
+      }
+    ),
+    error = function(e) NULL
+  )
+  if (is.null(meta) || !is.data.frame(meta) || nrow(meta) == 0) return(empty)
+  meta %>%
+    transmute(
+      session_index = as.integer(session_index),
+      phase = ifelse(phase %in% c("pre", "training", "post"), as.character(phase), ""),
+      person_id = as.character(ParticipantCode)
+    ) %>%
+    filter(!is.na(session_index))
+}
+
+attach_session_phase <- function(df, data_list, pretest = NULL, status_path = NULL) {
+  if (is.null(df) || !is.data.frame(df) || nrow(df) == 0) return(df)
+  key <- if ("session_index" %in% names(df)) {
+    "session_index"
+  } else if ("order" %in% names(df)) {
+    "order"
+  } else {
+    NA_character_
+  }
+  if (is.na(key)) return(df)
+  phases <- longitudinal_phase_by_session(data_list, pretest, status_path)
+  if (nrow(phases) == 0) return(df)
+  by <- setNames("session_index", key)
+  df %>%
+    left_join(phases, by = by) %>%
+    mutate(
+      phase = ifelse(
+        is.na(phase) | !phase %in% c("pre", "training", "post"),
+        "",
+        as.character(phase)
+      ),
+      person_id = ifelse(
+        is.na(person_id) | !nzchar(person_id),
+        as.character(participant),
+        as.character(person_id)
+      )
+    )
+}
+
+# Pre and post are one administration each. When the same person has two files
+# in that stage (quit, then restarted), keep the file with more rows for that
+# condition. Training days stay multi-session and are averaged later.
+collapse_repeat_sessions_by_phase <- function(df) {
+  needed <- c("phase", "person_id", "order", "conditionName", "thresholdParameter")
+  if (!is.data.frame(df) || nrow(df) == 0 || !all(needed %in% names(df))) {
+    return(df)
+  }
+  prepost <- df$phase %in% c("pre", "post")
+  if (!any(prepost)) return(df)
+  keys <- c("person_id", "phase", "conditionName", "thresholdParameter")
+  staged <- df[prepost, , drop = FALSE]
+  rest <- df[!prepost, , drop = FALSE]
+  winners <- staged %>%
+    group_by(across(all_of(c(keys, "order")))) %>%
+    summarize(.n = dplyr::n(), .groups = "drop") %>%
+    group_by(across(all_of(keys))) %>%
+    arrange(dplyr::desc(.n), dplyr::desc(order), .by_group = TRUE) %>%
+    slice(1L) %>%
+    ungroup() %>%
+    select(all_of(c(keys, "order")))
+  bind_rows(
+    rest,
+    staged %>% semi_join(winners, by = c(keys, "order"))
+  )
+}
+
+has_longitudinal_phase <- function(df) {
+  is.data.frame(df) && "phase" %in% names(df) && any(nzchar(df$phase))
+}
+
 # One walk over data_list for all threshold extracts.
 # Viewing-distance rows are only taken for i <= length(summary_list) to match
 # the historical foreach(i = 1:length(summary_list)) indexing into data_list.
@@ -442,19 +641,11 @@ collect_threshold_data_list_inputs <- function(data_list, summary_list_len = len
       "targetKind", "thresholdParameter", "readingNumberOfQuestions"
     )
     if (all(needed_reading %in% names(df))) {
-      reading_chunks[[length(reading_chunks) + 1]] <- df %>%
-        select(all_of(needed_reading)) %>%
-        filter(readingPages > 1) %>%
-        group_by(experiment, date, participant, block_condition, conditionName, font) %>%
-        mutate(trial = row_number()) %>%
-        ungroup() %>%
-        mutate(wordPerMin = as.numeric(ifelse(
-          trial < 3 & tolower(participant) %in% englishChild$participant,
-          9.5 / as.numeric(readingPageDurationOnsetToOffsetSec) * 60,
-          as.numeric(readingPageWords) / as.numeric(readingPageDurationOnsetToOffsetSec) * 60
-        ))) %>%
-        mutate(log_WPM = as.numeric(log10(wordPerMin))) %>%
-        filter(targetKind == "reading" & font != "", !is.na(wordPerMin))
+      reading_pages <- ordinary_reading_pages_from_trials(df)
+      if (nrow(reading_pages) > 0) {
+        reading_pages$session_index <- as.integer(i)
+        reading_chunks[[length(reading_chunks) + 1]] <- reading_pages
+      }
     }
 
     # eccentricity
@@ -548,6 +739,7 @@ collect_threshold_data_list_inputs <- function(data_list, summary_list_len = len
           )
         )
       if (nrow(qa) > 0) {
+        qa$session_index <- as.integer(i)
         qa_chunks[[length(qa_chunks) + 1]] <- qa
       }
     } else {
@@ -660,6 +852,10 @@ score_reading_comprehension <- function(QA) {
       Nquestions = numeric()
     ))
   }
+  keys <- c("experiment", "participant", "block")
+  if ("session_index" %in% names(QA)) {
+    keys <- c("session_index", keys)
+  }
   QA %>%
     filter(
       !is.na(questionAndAnswerCorrectAnswer),
@@ -669,7 +865,7 @@ score_reading_comprehension <- function(QA) {
       correct = str_trim(as.character(questionAndAnswerResponse)) ==
         str_trim(as.character(questionAndAnswerCorrectAnswer))
     ) %>%
-    group_by(experiment, participant, block) %>%
+    group_by(across(all_of(keys))) %>%
     summarize(
       CQAccuracy = mean(correct * 100, na.rm = TRUE),
       Nquestions = sum(!is.na(correct)),
@@ -717,8 +913,16 @@ apply_reading_comprehension_filter <- function(reading, QA, minCQAccuracy) {
   }
 
   reading_pre <- reading %>%
-    mutate(block = as.numeric(str_extract(as.character(block_condition), "^[0-9]+"))) %>%
-    left_join(comprehension_ac, by = c("experiment", "participant", "block"))
+    mutate(block = as.numeric(str_extract(as.character(block_condition), "^[0-9]+")))
+  join_by <- c("experiment", "participant", "block")
+  if (
+    "session_index" %in% names(reading_pre) &&
+      "session_index" %in% names(comprehension_ac)
+  ) {
+    join_by <- c("session_index", join_by)
+  }
+  reading_pre <- reading_pre %>%
+    left_join(comprehension_ac, by = join_by)
 
   n_scored <- sum(is.finite(reading_pre$CQAccuracy))
   n_unmatched <- sum(is.na(reading_pre$CQAccuracy))
@@ -1608,7 +1812,12 @@ generate_threshold <-
       ) %>%
       # Keep ratings aligned with currently valid participants in all_summary
       filter(participant %in% all_summary$participant)
-    
+
+    if ("session_index" %in% names(ratings_for_all_summary)) {
+      ratings_for_all_summary <- ratings_for_all_summary %>%
+        mutate(order = as.integer(session_index))
+    }
+
     # Ensure ratings_for_all_summary has the same schema as all_summary
     missing_cols <- setdiff(names(all_summary), names(ratings_for_all_summary))
     if (length(missing_cols) > 0) {
@@ -1625,27 +1834,49 @@ generate_threshold <-
     if (nrow(ratings_for_all_summary) > 0) {
       all_summary <- bind_rows(all_summary, ratings_for_all_summary)
     }
+
+    all_summary <- attach_session_phase(
+      all_summary, data_list, pretest, persian_status_path
+    )
+    all_summary <- collapse_repeat_sessions_by_phase(all_summary)
+    phase_in_summary <- has_longitudinal_phase(all_summary)
     
     
     
-    threshold_all <- all_summary %>%
-      group_by(participant, experiment, conditionName, thresholdParameter) %>%
-      dplyr::summarize(
-        pm = mean(questMeanAtEndOfTrialsLoop, na.rm =T),
-        sd = sd(questMeanAtEndOfTrialsLoop, na.rm =T),
-        .groups="drop") %>% 
-      rename(parameter = thresholdParameter)
-    
-    threshold_summary <- threshold_all %>% 
-      mutate(variance = sd^2) %>% 
-      group_by(conditionName, experiment, parameter) %>% 
+    # questMeanAtEndOfTrialsLoop is log10 for QUEST parameters, so the
+    # arithmetic mean is the log of the geometric mean. Ratings stay linear.
+    if (isTRUE(phase_in_summary) && "person_id" %in% names(all_summary)) {
+      threshold_all <- all_summary %>%
+        group_by(person_id, phase, experiment, conditionName, thresholdParameter) %>%
+        dplyr::summarize(
+          pm = mean(questMeanAtEndOfTrialsLoop, na.rm = T),
+          sd = sd(questMeanAtEndOfTrialsLoop, na.rm = T),
+          participant = dplyr::first(as.character(participant)),
+          .groups = "drop")
+    } else {
+      threshold_all <- all_summary %>%
+        group_by(participant, experiment, conditionName, thresholdParameter) %>%
+        dplyr::summarize(
+          pm = mean(questMeanAtEndOfTrialsLoop, na.rm = T),
+          sd = sd(questMeanAtEndOfTrialsLoop, na.rm = T),
+          .groups = "drop")
+    }
+    threshold_all <- threshold_all %>% rename(parameter = thresholdParameter)
+
+    summary_group <- c("conditionName", "experiment", "parameter")
+    if ("phase" %in% names(threshold_all) && any(nzchar(threshold_all$phase))) {
+      summary_group <- c("phase", summary_group)
+    }
+    threshold_summary <- threshold_all %>%
+      mutate(variance = sd^2) %>%
+      group_by(across(all_of(summary_group))) %>%
       dplyr::summarize(
         m = mean(pm, na.rm = T),
-        `se across participants` = sd(pm, na.rm =T)/sqrt(n()), 
-        `sd across participants` = sd(pm, na.rm =T),
+        `se across participants` = sd(pm, na.rm = T) / sqrt(n()),
+        `sd across participants` = sd(pm, na.rm = T),
         `sd across repetitions` = sqrt(mean(variance, na.rm = T)),
         N = n(),
-        .groups="drop")
+        .groups = "drop")
     
 
     # Calculate and apply reading comprehension accuracy.
@@ -1657,52 +1888,129 @@ generate_threshold <-
 
     
     # continue to summarize statistics
-    wpm_all <- reading %>% 
-      filter(conditionName != "") %>% 
-      group_by(conditionName, participant, experiment) %>%
-      dplyr::summarize(pm = mean(wordPerMin, na.rm =T),
-                       sd = sd(wordPerMin, na.rm =T),
-                       parameter = "word per minute",
-                       .groups="drop") %>% 
-      filter(!is.na(pm))
-    
-    wpm_summary <- wpm_all %>% 
-      mutate(variance = sd^2) %>% 
-      group_by(conditionName, experiment) %>% 
+    # Ordinary-reading speed is linear words/min, so average in log space
+    # (geometric mean). Pages from a space-bar redo are already removed.
+    reading <- attach_session_phase(
+      reading, data_list, pretest, persian_status_path
+    )
+    if (has_longitudinal_phase(reading) && "person_id" %in% names(reading)) {
+      wpm_all <- reading %>%
+        filter(conditionName != "") %>%
+        group_by(conditionName, person_id, phase, experiment) %>%
+        dplyr::summarize(
+          pm = exp(mean(log(wordPerMin), na.rm = TRUE)),
+          log_var = stats::var(log(wordPerMin), na.rm = TRUE),
+          participant = dplyr::first(as.character(participant)),
+          .groups = "drop")
+    } else {
+      wpm_all <- reading %>%
+        filter(conditionName != "") %>%
+        group_by(conditionName, participant, experiment) %>%
+        dplyr::summarize(
+          pm = exp(mean(log(wordPerMin), na.rm = TRUE)),
+          log_var = stats::var(log(wordPerMin), na.rm = TRUE),
+          .groups = "drop")
+    }
+    wpm_all <- wpm_all %>%
+      filter(is.finite(pm), pm > 0) %>%
+      mutate(
+        sd = pm * sqrt(log_var),
+        parameter = "word per minute"
+      )
+
+    wpm_summary_group <- c("conditionName", "experiment")
+    if ("phase" %in% names(wpm_all) && any(nzchar(wpm_all$phase))) {
+      wpm_summary_group <- c("phase", wpm_summary_group)
+    }
+    wpm_summary <- wpm_all %>%
+      group_by(across(all_of(wpm_summary_group))) %>%
       dplyr::summarize(
-        m = mean(pm),
-        `se across participants` = sd(pm)/sqrt(n()), 
-        `sd across participants` = sd(pm),
-        `sd across repetitions` = sqrt(mean(variance, na.rm = T)),
-        N = n(),
+        log_mean = mean(log(pm), na.rm = TRUE),
+        log_sd = stats::sd(log(pm), na.rm = TRUE),
+        n = dplyr::n(),
+        rep_log_sd = sqrt(mean(log_var, na.rm = TRUE)),
+        .groups = "drop") %>%
+      mutate(
+        m = exp(log_mean),
+        `se across participants` = m * log_sd / sqrt(n),
+        `sd across participants` = m * log_sd,
+        `sd across repetitions` = m * rep_log_sd,
+        N = n,
         parameter = "word per minute",
-        .groups="drop") %>% 
-      mutate(conditionName = as.character(conditionName))
+        conditionName = as.character(conditionName)
+      ) %>%
+      select(-log_mean, -log_sd, -n, -rep_log_sd)
     
     
     df <- df %>%
       rename(participantID = ParticipantCode) %>% 
       distinct(participant,participantID )
     
-    threshold_each <- rbind(threshold_all, wpm_all) %>% 
-      mutate(m = round(pm,3),
-             sd = round(sd,3)) %>% 
-      left_join(age, 
+    if ("phase" %in% names(threshold_all) && !"phase" %in% names(wpm_all)) {
+      wpm_all$phase <- ""
+    }
+    if ("phase" %in% names(wpm_all) && !"phase" %in% names(threshold_all)) {
+      threshold_all$phase <- ""
+    }
+    if ("phase" %in% names(threshold_summary) && !"phase" %in% names(wpm_summary)) {
+      wpm_summary$phase <- ""
+    }
+    if ("phase" %in% names(wpm_summary) && !"phase" %in% names(threshold_summary)) {
+      threshold_summary$phase <- ""
+    }
+
+    each_bind_cols <- c(
+      "experiment", "participant", "conditionName", "parameter", "pm", "sd"
+    )
+    if ("phase" %in% names(threshold_all) || "phase" %in% names(wpm_all)) {
+      each_bind_cols <- c("phase", each_bind_cols)
+    }
+    threshold_each <- dplyr::bind_rows(
+      threshold_all %>% select(any_of(each_bind_cols)),
+      wpm_all %>% select(any_of(each_bind_cols))
+    ) %>%
+      mutate(m = round(pm, 3),
+             sd = round(sd, 3)) %>%
+      left_join(age,
                 by = 'participant',
-                relationship = "many-to-many") %>% 
+                relationship = "many-to-many") %>%
       left_join(df,
                 by = 'participant',
-                relationship = "many-to-many") %>% 
-      mutate(Grade = ifelse(is.na(Grade), -1, Grade)) %>% 
-      rename(pavloviaSessionID = participant) %>% 
-      select(experiment, pavloviaSessionID, participantID, age, Grade, conditionName, m, sd, parameter)
-    
-    threshold <- rbind(threshold_summary, wpm_summary) %>% 
-      mutate(m = round(m,3),
-             `se across participants` = round(`se across participants`,3),
-             `sd across participants` = round(`sd across participants`,3),
-             `sd across repetitions` = round(`sd across repetitions`,3)) %>% 
-      select(experiment,conditionName, m,`se across participants`,`sd across participants`,`sd across repetitions`, N,parameter)
+                relationship = "many-to-many") %>%
+      mutate(Grade = ifelse(is.na(Grade), -1, Grade)) %>%
+      rename(pavloviaSessionID = participant)
+    each_cols <- c(
+      "experiment", "pavloviaSessionID", "participantID", "age", "Grade",
+      "conditionName", "m", "sd", "parameter"
+    )
+    if ("phase" %in% names(threshold_each) && any(nzchar(na.omit(threshold_each$phase)))) {
+      each_cols <- c("experiment", "phase", each_cols[-1])
+    }
+    threshold_each <- threshold_each %>% select(all_of(each_cols))
+
+    summary_bind_cols <- c(
+      "experiment", "conditionName", "m", "se across participants",
+      "sd across participants", "sd across repetitions", "N", "parameter"
+    )
+    if ("phase" %in% names(threshold_summary) || "phase" %in% names(wpm_summary)) {
+      summary_bind_cols <- c("phase", summary_bind_cols)
+    }
+    threshold <- dplyr::bind_rows(
+      threshold_summary %>% select(any_of(summary_bind_cols)),
+      wpm_summary %>% select(any_of(summary_bind_cols))
+    ) %>%
+      mutate(m = round(m, 3),
+             `se across participants` = round(`se across participants`, 3),
+             `sd across participants` = round(`sd across participants`, 3),
+             `sd across repetitions` = round(`sd across repetitions`, 3))
+    summary_cols <- c(
+      "experiment", "conditionName", "m", "se across participants",
+      "sd across participants", "sd across repetitions", "N", "parameter"
+    )
+    if ("phase" %in% names(threshold) && any(nzchar(na.omit(threshold$phase)))) {
+      summary_cols <- c("experiment", "phase", summary_cols[-1])
+    }
+    threshold <- threshold %>% select(all_of(summary_cols))
     
     all_summary_ratings <- all_summary %>% filter(targetKind == "Ratings")
     all_summary <- all_summary %>% filter(targetKind != "Ratings" | is.na(targetKind))
@@ -1737,11 +2045,13 @@ generate_threshold <-
       mutate(condition = ifelse(length(str_split(block_condition,'_')) == 0,
                                 NA,
                                 str_split(block_condition,'_')[[1]][2])) %>% 
-      select(experiment, pavloviaSessionID, participantID, 
-             age, Grade, conditionName, block, condition, 
-             conditionName, targetKind, font, questMeanAtEndOfTrialsLoop,
-             questSDAtEndOfTrialsLoop, TrialsSentToQuest, badTrials,
-             Comfort, Beauty, Familiarity)
+      select(any_of(c(
+        "experiment", "phase", "pavloviaSessionID", "participantID",
+        "age", "Grade", "conditionName", "block", "condition",
+        "targetKind", "font", "questMeanAtEndOfTrialsLoop",
+        "questSDAtEndOfTrialsLoop", "TrialsSentToQuest", "badTrials",
+        "Comfort", "Beauty", "Familiarity"
+      )))
 
     log_info("generate_threshold complete")
     return(list(reading = reading, 
