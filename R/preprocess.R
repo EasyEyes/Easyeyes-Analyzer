@@ -656,6 +656,33 @@ pick_screen_dim <- function(x) {
   u[[1]]
 }
 
+# Parse the runtime's "[width, height]" (also accepting "width,height").
+# Keep parsing local to the resolution fallback; do not erase the raw column.
+parse_window_dimensions <- function(raw) {
+  if (length(raw) != 1 || is.na(raw)) return(numeric())
+  raw <- trimws(as.character(raw))
+  if (!nzchar(raw)) return(numeric())
+  suppressWarnings(parse_number(str_split(raw, ",")[[1]]))
+}
+
+# First valid window dimensions in attempt order. Early metadata/termination
+# rows can be blank even though a later row contains the dimensions. Reading
+# only row 1 made those Sessions rows lose resolution while first_non_empty()
+# successfully recovered their device type, system, and browser.
+first_valid_window_dimensions <- function(x) {
+  for (raw in x) {
+    dimensions <- parse_window_dimensions(raw)
+    if (
+      length(dimensions) >= 2 &&
+        all(is.finite(dimensions[1:2])) &&
+        all(dimensions[1:2] > 0)
+    ) {
+      return(dimensions[1:2])
+    }
+  }
+  c(NA_real_, NA_real_)
+}
+
 ensure_columns <- function(t, file_name = NULL) {
   # Normalize Distance column names to TrackDistance for compatibility
   t <- normalize_distance_column_names(t)
@@ -916,14 +943,9 @@ ensure_columns <- function(t, file_name = NULL) {
     t$block_condition
   ))
 
-  psycho_raw <- t$psychojsWindowDimensions[1]
-  if (is.na(psycho_raw) || identical(psycho_raw, "")) {
-    psycho_raw <- "NA,NA"
-    t$psychojsWindowDimensions <- "NA,NA"
-  }
-  psychojsWindowDimensions <- lapply(
-    str_split(psycho_raw, ","), parse_number
-  )[[1]]
+  psychojsWindowDimensions <- first_valid_window_dimensions(
+    t$psychojsWindowDimensions
+  )
   window_dimensions <- paste0(psychojsWindowDimensions, collapse = " x ")
 
   resolution <- paste0(t$screenWidthPx[1], " x ", t$screenHeightPx[1])
