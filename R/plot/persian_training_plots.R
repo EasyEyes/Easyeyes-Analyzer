@@ -1278,43 +1278,37 @@ persian_map_rating_font <- function(font_or_label) {
   mapped
 }
 
-# Ordinary reading page rows (targetKind reading; WPM from words/duration).
-# Persian files often have readingPages = -1, so threshold's readingPages > 1
-# filter drops them — recompute WPM here from page metrics.
+# Ordinary reading page rows. Beauty evaluation is targetKind "reading" too
+# (conditionName beauty-*); those pages are not reading speed.
+# A font flipped through with the space bar is omitted so the real
+# administration from another file can be kept.
 persian_session_reading_rows <- function(df) {
   if (is.null(df) || !is.data.frame(df) || nrow(df) < 1) return(NULL)
+  if (!exists("ordinary_reading_pages_from_trials", mode = "function")) return(NULL)
   needed <- c(
     "targetKind", "font", "readingPageWords",
     "readingPageDurationOnsetToOffsetSec"
   )
   if (!all(needed %in% names(df))) return(NULL)
-
-  reading <- df %>%
-    dplyr::filter(
-      targetKind == "reading",
-      !is.na(font),
-      trimws(as.character(font)) != ""
-    )
-  if ("conditionName" %in% names(reading)) {
-    reading <- reading %>%
-      dplyr::filter(!grepl("practice", conditionName, ignore.case = TRUE))
+  work <- df
+  if (!"conditionName" %in% names(work)) work$conditionName <- ""
+  if (!"readingPages" %in% names(work)) work$readingPages <- NA_real_
+  if (!"experiment" %in% names(work)) work$experiment <- ""
+  if (!"date" %in% names(work)) work$date <- ""
+  if (!"block_condition" %in% names(work)) work$block_condition <- ""
+  if (!"participant" %in% names(work)) work$participant <- ""
+  if (!"thresholdParameter" %in% names(work)) work$thresholdParameter <- ""
+  if (!"readingNumberOfQuestions" %in% names(work)) {
+    work$readingNumberOfQuestions <- NA_real_
   }
-  if (nrow(reading) == 0) return(NULL)
-
-  reading %>%
-    dplyr::mutate(
+  pages <- ordinary_reading_pages_from_trials(work)
+  if (is.null(pages) || nrow(pages) == 0) return(NULL)
+  pages %>%
+    dplyr::transmute(
       font = trimws(as.character(font)),
-      words = suppressWarnings(as.numeric(readingPageWords)),
-      dur_sec = suppressWarnings(
-        as.numeric(readingPageDurationOnsetToOffsetSec)
-      ),
-      wpm = dplyr::if_else(
-        is.finite(words) & is.finite(dur_sec) & dur_sec > 0.2 & words > 0,
-        words / dur_sec * 60,
-        NA_real_
-      )
+      wpm = wordPerMin
     ) %>%
-    dplyr::filter(is.finite(wpm), wpm > 0, wpm <= 2000)
+    dplyr::filter(is.finite(wpm), wpm > 0)
 }
 
 # Per uploaded file × font: ordinary reading WPM (geomean of page WPMs).
