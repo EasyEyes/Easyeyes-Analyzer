@@ -295,30 +295,52 @@ persian_session_rsvp_rows <- function(df, sm = NULL) {
 }
 
 persian_session_date_from_df <- function(df) {
-  date_raw <- if ("date" %in% names(df)) {
+  clock <- persian_session_time_from_df(df)
+  if (length(clock) == 0 || is.na(clock[[1]])) return(as.Date(NA))
+  as.Date(clock[[1]])
+}
+
+# Full clock time of one CSV. Two runs on the same calendar day stay distinct.
+persian_session_time_from_df <- function(df) {
+  if (exists("session_clock_from_df", mode = "function")) {
+    return(session_clock_from_df(df))
+  }
+  date_raw <- if (!is.null(df) && "date" %in% names(df)) {
     persian_first_nonempty_chr(df$date)
   } else {
     NA_character_
   }
-  if (is.na(date_raw) || !nzchar(date_raw)) return(as.Date(NA))
+  if (is.na(date_raw) || !nzchar(date_raw)) return(as.POSIXct(NA))
   if (exists("parse_pavlovia_date", mode = "function")) {
-    return(as.Date(parse_pavlovia_date(date_raw)))
+    return(as.POSIXct(parse_pavlovia_date(date_raw)))
   }
-  as.Date(lubridate::parse_date_time(
+  as.POSIXct(lubridate::parse_date_time(
     date_raw,
     orders = c("ymdHMS", "ymd", "mdyHMS"),
     quiet = TRUE
   ))
 }
 
+# Drop one-row restarts that are followed within an hour by a completed CSV.
+drop_restart_stub_rows <- function(df, data_list) {
+  if (is.null(df) || !is.data.frame(df) || nrow(df) == 0 ||
+      !"session_index" %in% names(df)) {
+    return(df)
+  }
+  if (!exists("restart_stub_session_indices", mode = "function")) return(df)
+  drop <- restart_stub_session_indices(data_list)
+  if (length(drop) == 0) return(df)
+  df %>% dplyr::filter(!session_index %in% drop)
+}
+
 # Per uploaded file: one RSVP WPM (geomean across non-practice conditions).
-# Keeps session_date so the same ParticipantCode across days stays separate
-# (generate_threshold would otherwise average them together).
+# One CSV is one session, including two runs on the same calendar day.
 extract_session_rsvp_thresholds <- function(data_list, summary_list = NULL) {
   empty <- tibble::tibble(
     session_index = integer(),
     participant = character(),
     session_date = as.Date(character()),
+    session_time = as.POSIXct(character()),
     wpm = numeric(),
     n_conditions = integer()
   )
@@ -344,12 +366,14 @@ extract_session_rsvp_thresholds <- function(data_list, summary_list = NULL) {
       session_index = as.integer(i),
       participant = persian_first_nonempty_chr(df$participant),
       session_date = persian_session_date_from_df(df),
+      session_time = persian_session_time_from_df(df),
       wpm = exp(mean(log(wpm))),
       n_conditions = length(wpm)
     )
   }) %>%
     {
-      if (nrow(.) == 0) empty else .
+      out <- drop_restart_stub_rows(., data_list)
+      if (nrow(out) == 0) empty else out
     }
 }
 
@@ -359,6 +383,7 @@ extract_session_rsvp_by_font <- function(data_list, summary_list = NULL) {
     session_index = integer(),
     participant = character(),
     session_date = as.Date(character()),
+    session_time = as.POSIXct(character()),
     font = character(),
     wpm = numeric(),
     n_obs = integer()
@@ -395,14 +420,16 @@ extract_session_rsvp_by_font <- function(data_list, summary_list = NULL) {
       dplyr::mutate(
         session_index = as.integer(i),
         participant = persian_first_nonempty_chr(df$participant),
-        session_date = persian_session_date_from_df(df)
+        session_date = persian_session_date_from_df(df),
+        session_time = persian_session_time_from_df(df)
       ) %>%
       dplyr::select(
-        session_index, participant, session_date, font, wpm, n_obs
+        session_index, participant, session_date, session_time, font, wpm, n_obs
       )
   }) %>%
     {
-      if (nrow(.) == 0) empty else .
+      out <- drop_restart_stub_rows(., data_list)
+      if (nrow(out) == 0) empty else out
     }
 }
 
@@ -488,7 +515,9 @@ prepare_persian_rsvp_session_data <- function(data_list,
                                              status_path = default_persian_status_path()) {
   empty <- tibble::tibble(
     ParticipantCode = character(),
+    session_index = integer(),
     session_date = as.Date(character()),
+    session_time = as.POSIXct(character()),
     wpm = numeric(),
     phase = character()
   )
@@ -562,16 +591,12 @@ prepare_persian_rsvp_session_data <- function(data_list,
     )
 
   rsvp %>%
-    dplyr::group_by(ParticipantCode, session_date) %>%
-    dplyr::summarize(
-      wpm = exp(mean(log(wpm), na.rm = TRUE)),
-      .groups = "drop"
-    ) %>%
     dplyr::left_join(status_dates, by = "ParticipantCode") %>%
     dplyr::mutate(
       # Per-participant window from the status spreadsheet:
       # pre = before First Training Session; training = start..end inclusive;
-      # post = after Last Training Session.
+      # post = after Last Training Session. The clock time is not part of
+      # the phase; it keeps two CSVs on the same date as two sessions.
       phase = dplyr::case_when(
         is.na(training_start) | is.na(training_end) ~ "unknown",
         session_date < training_start ~ "pre",
@@ -579,10 +604,12 @@ prepare_persian_rsvp_session_data <- function(data_list,
         TRUE ~ "training"
       )
     ) %>%
-    dplyr::select(ParticipantCode, session_date, wpm, phase)
+    dplyr::select(
+      ParticipantCode, session_index, session_date, session_time, wpm, phase
+    )
 }
 
-# One row per participant × font × session_date, with pre/training/post phase.
+# One row per participant × font × CSV, with pre/training/post phase.
 prepare_persian_rsvp_session_font_data <- function(data_list,
                                                   summary_list = NULL,
                                                   pretest = NULL,
@@ -591,7 +618,9 @@ prepare_persian_rsvp_session_font_data <- function(data_list,
   empty <- tibble::tibble(
     ParticipantCode = character(),
     font = character(),
+    session_index = integer(),
     session_date = as.Date(character()),
+    session_time = as.POSIXct(character()),
     wpm = numeric(),
     phase = character()
   )
@@ -610,13 +639,17 @@ prepare_persian_rsvp_session_font_data <- function(data_list,
       phase %in% c("pre", "training", "post"),
       !is.na(font), font != ""
     ) %>%
-    dplyr::group_by(ParticipantCode, font, session_date, phase) %>%
+    dplyr::group_by(ParticipantCode, font, session_index, phase) %>%
     dplyr::summarize(
       wpm = exp(mean(log(wpm), na.rm = TRUE)),
+      session_date = dplyr::first(session_date),
+      session_time = dplyr::first(session_time),
       .groups = "drop"
     ) %>%
     dplyr::filter(is.finite(wpm), wpm > 0) %>%
-    dplyr::select(ParticipantCode, font, session_date, wpm, phase)
+    dplyr::select(
+      ParticipantCode, font, session_index, session_date, session_time, wpm, phase
+    )
 }
 
 # Sessions numbered by date within a phase filter (or all phases).
@@ -637,16 +670,23 @@ plot_rsvp_phase_sessions <- function(session_df,
   facet_by_font <- "font" %in% names(plot_df) &&
     any(!is.na(plot_df$font) & nzchar(as.character(plot_df$font)))
 
+  # Order by clock time so two CSVs on one calendar day are two sessions.
+  if (!"session_time" %in% names(plot_df)) {
+    plot_df$session_time <- as.POSIXct(plot_df$session_date)
+  }
+  if (!"session_index" %in% names(plot_df)) {
+    plot_df$session_index <- seq_len(nrow(plot_df))
+  }
   if (facet_by_font) {
     plot_df <- plot_df %>%
       dplyr::filter(!is.na(font), font != "") %>%
-      dplyr::arrange(ParticipantCode, font, session_date) %>%
+      dplyr::arrange(ParticipantCode, font, session_time, session_index) %>%
       dplyr::group_by(ParticipantCode, font) %>%
       dplyr::mutate(session_number = dplyr::row_number()) %>%
       dplyr::ungroup()
   } else {
     plot_df <- plot_df %>%
-      dplyr::arrange(ParticipantCode, session_date) %>%
+      dplyr::arrange(ParticipantCode, session_time, session_index) %>%
       dplyr::group_by(ParticipantCode) %>%
       dplyr::mutate(session_number = dplyr::row_number()) %>%
       dplyr::ungroup()
@@ -711,7 +751,7 @@ plot_rsvp_phase_sessions <- function(session_df,
         if (!is.finite(lo) || !is.finite(hi) || hi < lo) return(1L)
         seq.int(lo, hi)
       },
-      name = "Session number (by date)"
+      name = "Session number (by time)"
     ) +
     ggplot2::scale_color_manual(
       values = participant_colors,
@@ -1195,7 +1235,8 @@ extract_session_crowding_by_font <- function(data_list, summary_list = NULL) {
       )
   }) %>%
     {
-      if (nrow(.) == 0) empty else .
+      out <- drop_restart_stub_rows(., data_list)
+      if (nrow(out) == 0) empty else out
     }
 }
 
@@ -1349,7 +1390,8 @@ extract_session_reading_by_font <- function(data_list, summary_list = NULL) {
       )
   }) %>%
     {
-      if (nrow(.) == 0) empty else .
+      out <- drop_restart_stub_rows(., data_list)
+      if (nrow(out) == 0) empty else out
     }
 }
 
@@ -1497,7 +1539,8 @@ extract_session_rating_by_font <- function(data_list,
       )
   }) %>%
     {
-      if (nrow(.) == 0) empty else .
+      out <- drop_restart_stub_rows(., data_list)
+      if (nrow(out) == 0) empty else out
     }
 }
 
