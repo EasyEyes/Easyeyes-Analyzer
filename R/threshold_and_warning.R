@@ -431,35 +431,254 @@ attach_session_phase <- function(df, data_list, pretest = NULL, status_path = NU
     )
 }
 
-# Pre and post are one administration each. When the same person has two files
-# in that stage (quit, then restarted), keep the file with more rows for that
-# condition. Training days stay multi-session and are averaged later.
-collapse_repeat_sessions_by_phase <- function(df) {
-  needed <- c("phase", "person_id", "order", "conditionName", "thresholdParameter")
-  if (!is.data.frame(df) || nrow(df) == 0 || !all(needed %in% names(df))) {
-    return(df)
+has_longitudinal_phase <- function(df) {
+  is.data.frame(df) && "phase" %in% names(df) && any(nzchar(na.omit(df$phase)))
+}
+
+# Clock time of one uploaded CSV. Phase labels still use the calendar date.
+session_clock_from_df <- function(df) {
+  if (is.null(df) || !is.data.frame(df) || nrow(df) < 1 || !"date" %in% names(df)) {
+    return(as.POSIXct(NA))
   }
-  prepost <- df$phase %in% c("pre", "post")
-  if (!any(prepost)) return(df)
-  keys <- c("person_id", "phase", "conditionName", "thresholdParameter")
-  staged <- df[prepost, , drop = FALSE]
-  rest <- df[!prepost, , drop = FALSE]
-  winners <- staged %>%
-    group_by(across(all_of(c(keys, "order")))) %>%
-    summarize(.n = dplyr::n(), .groups = "drop") %>%
-    group_by(across(all_of(keys))) %>%
-    arrange(dplyr::desc(.n), dplyr::desc(order), .by_group = TRUE) %>%
-    slice(1L) %>%
-    ungroup() %>%
-    select(all_of(c(keys, "order")))
-  bind_rows(
-    rest,
-    staged %>% semi_join(winners, by = c(keys, "order"))
+  raw <- as.character(df$date)
+  raw <- raw[!is.na(raw) & nzchar(trimws(raw))]
+  if (length(raw) == 0) return(as.POSIXct(NA))
+  parsed <- if (exists("parse_pavlovia_date", mode = "function")) {
+    parse_pavlovia_date(raw[[1]])
+  } else {
+    lubridate::parse_date_time(
+      raw[[1]],
+      orders = c("ymdHMS", "ymd", "mdyHMS"),
+      quiet = TRUE
+    )
+  }
+  if (length(parsed) == 0 || is.na(parsed[[1]])) return(as.POSIXct(NA))
+  as.POSIXct(parsed[[1]])
+}
+
+format_session_clock <- function(x) {
+  out <- rep(NA_character_, length(x))
+  ok <- !is.na(x)
+  if (any(ok)) {
+    # Keep the clock from the file. format() would otherwise shift it to local time.
+    out[ok] <- format(
+      as.POSIXct(x[ok], origin = "1970-01-01", tz = "UTC"),
+      "%Y-%m-%d %H:%M:%S",
+      tz = "UTC"
+    )
+  }
+  out
+}
+
+session_person_key_from_df <- function(df) {
+  pick <- function(col) {
+    if (!col %in% names(df)) return("")
+    vals <- trimws(as.character(df[[col]]))
+    vals <- vals[!is.na(vals) & nzchar(vals)]
+    if (length(vals) == 0) "" else vals[[1]]
+  }
+  code <- pick("ParticipantCode")
+  key <- if (nzchar(code)) code else pick("participant")
+  if (!nzchar(key)) return(NA_character_)
+  if (exists("normalize_persian_participant_code", mode = "function")) {
+    norm <- normalize_persian_participant_code(key)
+    if (!is.na(norm) && nzchar(norm)) return(norm)
+  }
+  toupper(key)
+}
+
+session_experiment_from_df <- function(df) {
+  if (is.null(df) || !"experiment" %in% names(df)) return("")
+  vals <- trimws(as.character(df$experiment))
+  vals <- vals[!is.na(vals) & nzchar(vals)]
+  if (length(vals) == 0) "" else vals[[1]]
+}
+
+# File indices to ignore: a one-row restart, followed within an hour by a
+# completed CSV of the same participant and the same experiment.
+restart_stub_session_indices <- function(data_list, within_minutes = 60) {
+  n <- length(data_list)
+  if (n < 2) return(integer())
+  meta <- lapply(seq_len(n), function(i) {
+    df <- data_list[[i]]
+    if (is.null(df) || !is.data.frame(df)) return(NULL)
+    list(
+      session_index = as.integer(i),
+      person = session_person_key_from_df(df),
+      experiment = session_experiment_from_df(df),
+      time = session_clock_from_df(df),
+      n_rows = nrow(df)
+    )
+  })
+  meta <- Filter(Negate(is.null), meta)
+  if (length(meta) < 2) return(integer())
+  drop <- integer()
+  for (a in seq_along(meta)) {
+    for (b in seq_along(meta)) {
+      if (a == b) next
+      if (is.na(meta[[a]]$person) || meta[[a]]$person != meta[[b]]$person) next
+      if (!nzchar(meta[[a]]$experiment) ||
+          meta[[a]]$experiment != meta[[b]]$experiment) next
+      if (is.na(meta[[a]]$time) || is.na(meta[[b]]$time)) next
+      minutes <- abs(as.numeric(difftime(
+        meta[[a]]$time, meta[[b]]$time, units = "mins"
+      )))
+      if (!is.finite(minutes) || minutes > within_minutes) next
+      if (meta[[a]]$n_rows <= 2 && meta[[b]]$n_rows >= 20) {
+        drop <- c(drop, meta[[a]]$session_index)
+      }
+    }
+  }
+  unique(drop)
+}
+
+session_clock_lookup <- function(data_list) {
+  if (length(data_list) == 0) {
+    return(tibble(
+      session_index = integer(),
+      session_time = character()
+    ))
+  }
+  tibble(
+    session_index = seq_along(data_list),
+    session_time = vapply(data_list, function(df) {
+      format_session_clock(session_clock_from_df(df))
+    }, character(1))
   )
 }
 
-has_longitudinal_phase <- function(df) {
-  is.data.frame(df) && "phase" %in% names(df) && any(nzchar(df$phase))
+# Staircases are averaged inside one CSV. `each` keeps that CSV.
+# `person` then averages those CSV values, so two sessions count as one person.
+quest_means_by_csv <- function(all_summary, by_phase = FALSE) {
+  empty <- tibble(
+    experiment = character(),
+    participant = character(),
+    conditionName = character(),
+    parameter = character(),
+    pm = numeric(),
+    sd = numeric(),
+    session_time = character()
+  )
+  if (!is.data.frame(all_summary) || nrow(all_summary) == 0 ||
+      !"questMeanAtEndOfTrialsLoop" %in% names(all_summary)) {
+    return(list(each = empty, person = empty))
+  }
+  work <- all_summary
+  if (!"session_time" %in% names(work)) work$session_time <- NA_character_
+  keys <- c("experiment", "conditionName", "thresholdParameter")
+  if (isTRUE(by_phase) && all(c("person_id", "phase") %in% names(work))) {
+    keys <- c("person_id", "phase", keys)
+  } else if ("participant" %in% names(work)) {
+    keys <- c("participant", keys)
+  }
+  session_keys <- keys
+  if ("order" %in% names(work)) session_keys <- c(session_keys, "order")
+  each <- work %>%
+    group_by(across(all_of(session_keys))) %>%
+    summarize(
+      pm = mean(questMeanAtEndOfTrialsLoop, na.rm = TRUE),
+      sd = stats::sd(questMeanAtEndOfTrialsLoop, na.rm = TRUE),
+      participant = dplyr::first(as.character(participant)),
+      session_time = dplyr::first(as.character(session_time)),
+      .groups = "drop"
+    ) %>%
+    rename(parameter = thresholdParameter)
+  person_keys <- intersect(
+    c("person_id", "phase", "participant", "experiment", "conditionName", "parameter"),
+    names(each)
+  )
+  if (isTRUE(by_phase)) person_keys <- setdiff(person_keys, "participant")
+  person <- each %>%
+    group_by(across(all_of(person_keys))) %>%
+    summarize(
+      n_sessions = dplyr::n(),
+      pm_mean = mean(pm, na.rm = TRUE),
+      between_sd = stats::sd(pm, na.rm = TRUE),
+      within_sd = sqrt(mean(sd^2, na.rm = TRUE)),
+      participant = dplyr::first(as.character(participant)),
+      .groups = "drop"
+    ) %>%
+    mutate(
+      pm = pm_mean,
+      sd = ifelse(n_sessions >= 2 & is.finite(between_sd), between_sd, within_sd)
+    ) %>%
+    select(-n_sessions, -pm_mean, -between_sd, -within_sd)
+  list(each = each, person = person)
+}
+
+# Ordinary-reading pages are geometric-averaged inside one CSV.
+# `person` geometric-averages those CSV speeds so a person counts once.
+reading_wpm_by_csv <- function(reading) {
+  empty <- tibble(
+    experiment = character(),
+    participant = character(),
+    conditionName = character(),
+    parameter = character(),
+    pm = numeric(),
+    sd = numeric(),
+    log_var = numeric(),
+    session_time = character()
+  )
+  if (!is.data.frame(reading) || nrow(reading) == 0 ||
+      !"wordPerMin" %in% names(reading)) {
+    return(list(each = empty, person = empty))
+  }
+  work <- reading %>% filter(conditionName != "")
+  if (!"session_time" %in% names(work)) work$session_time <- NA_character_
+  keys <- c("conditionName", "experiment")
+  if (has_longitudinal_phase(work) && "person_id" %in% names(work)) {
+    keys <- c("conditionName", "person_id", "phase", "experiment")
+  } else if ("participant" %in% names(work)) {
+    keys <- c("conditionName", "participant", "experiment")
+  }
+  session_keys <- keys
+  if ("session_index" %in% names(work)) {
+    session_keys <- c(session_keys, "session_index")
+  }
+  each <- work %>%
+    group_by(across(all_of(session_keys))) %>%
+    summarize(
+      pm = exp(mean(log(wordPerMin), na.rm = TRUE)),
+      log_var = stats::var(log(wordPerMin), na.rm = TRUE),
+      participant = dplyr::first(as.character(participant)),
+      session_time = dplyr::first(as.character(session_time)),
+      .groups = "drop"
+    ) %>%
+    filter(is.finite(pm), pm > 0) %>%
+    mutate(
+      sd = pm * sqrt(log_var),
+      parameter = "word per minute"
+    )
+  person_keys <- intersect(
+    c("conditionName", "person_id", "phase", "participant", "experiment"),
+    names(each)
+  )
+  if (has_longitudinal_phase(each) && "person_id" %in% names(each)) {
+    person_keys <- setdiff(person_keys, "participant")
+  }
+  person <- each %>%
+    group_by(across(all_of(person_keys))) %>%
+    summarize(
+      n_sessions = dplyr::n(),
+      log_mean = mean(log(pm), na.rm = TRUE),
+      between_var = stats::var(log(pm), na.rm = TRUE),
+      within_var = mean(log_var, na.rm = TRUE),
+      participant = dplyr::first(as.character(participant)),
+      .groups = "drop"
+    ) %>%
+    mutate(
+      pm = exp(log_mean),
+      log_var = ifelse(
+        n_sessions >= 2 & is.finite(between_var),
+        between_var,
+        within_var
+      ),
+      sd = pm * sqrt(log_var),
+      parameter = "word per minute"
+    ) %>%
+    filter(is.finite(pm), pm > 0) %>%
+    select(-n_sessions, -log_mean, -between_var, -within_var)
+  list(each = each, person = person)
 }
 
 # One walk over data_list for all threshold extracts.
@@ -1838,30 +2057,25 @@ generate_threshold <-
     all_summary <- attach_session_phase(
       all_summary, data_list, pretest, persian_status_path
     )
-    all_summary <- collapse_repeat_sessions_by_phase(all_summary)
-    phase_in_summary <- has_longitudinal_phase(all_summary)
-    
-    
-    
-    # questMeanAtEndOfTrialsLoop is log10 for QUEST parameters, so the
-    # arithmetic mean is the log of the geometric mean. Ratings stay linear.
-    if (isTRUE(phase_in_summary) && "person_id" %in% names(all_summary)) {
-      threshold_all <- all_summary %>%
-        group_by(person_id, phase, experiment, conditionName, thresholdParameter) %>%
-        dplyr::summarize(
-          pm = mean(questMeanAtEndOfTrialsLoop, na.rm = T),
-          sd = sd(questMeanAtEndOfTrialsLoop, na.rm = T),
-          participant = dplyr::first(as.character(participant)),
-          .groups = "drop")
-    } else {
-      threshold_all <- all_summary %>%
-        group_by(participant, experiment, conditionName, thresholdParameter) %>%
-        dplyr::summarize(
-          pm = mean(questMeanAtEndOfTrialsLoop, na.rm = T),
-          sd = sd(questMeanAtEndOfTrialsLoop, na.rm = T),
-          .groups = "drop")
+    # A one-row restart is not its own session when the completed CSV of the
+    # same experiment follows within an hour. Each remaining CSV stays separate.
+    stub_idx <- restart_stub_session_indices(data_list)
+    if (length(stub_idx) > 0 && "order" %in% names(all_summary)) {
+      all_summary <- all_summary %>% filter(!order %in% stub_idx)
     }
-    threshold_all <- threshold_all %>% rename(parameter = thresholdParameter)
+    clocks <- session_clock_lookup(data_list)
+    if ("order" %in% names(all_summary) && nrow(clocks) > 0) {
+      all_summary <- all_summary %>%
+        left_join(clocks %>% rename(order = session_index), by = "order")
+    }
+    phase_in_summary <- has_longitudinal_phase(all_summary)
+
+    # questMeanAtEndOfTrialsLoop is log10, so the mean is a geometric mean.
+    # Average inside one CSV. The across-person table then averages those
+    # CSV values, so two sessions on one day count as one person.
+    quest_rolled <- quest_means_by_csv(all_summary, phase_in_summary)
+    threshold_sessions <- quest_rolled$each
+    threshold_all <- quest_rolled$person
 
     summary_group <- c("conditionName", "experiment", "parameter")
     if ("phase" %in% names(threshold_all) && any(nzchar(threshold_all$phase))) {
@@ -1887,36 +2101,21 @@ generate_threshold <-
     reading_pre <- comprehension_filtered$reading_pre
 
     
-    # continue to summarize statistics
-    # Ordinary-reading speed is linear words/min, so average in log space
-    # (geometric mean). Pages from a space-bar redo are already removed.
+    # Ordinary-reading speed is linear words/min. Geometric-mean the pages
+    # inside one CSV. The across-person table then geometric-means those
+    # CSV speeds, so two sessions count as one person.
     reading <- attach_session_phase(
       reading, data_list, pretest, persian_status_path
     )
-    if (has_longitudinal_phase(reading) && "person_id" %in% names(reading)) {
-      wpm_all <- reading %>%
-        filter(conditionName != "") %>%
-        group_by(conditionName, person_id, phase, experiment) %>%
-        dplyr::summarize(
-          pm = exp(mean(log(wordPerMin), na.rm = TRUE)),
-          log_var = stats::var(log(wordPerMin), na.rm = TRUE),
-          participant = dplyr::first(as.character(participant)),
-          .groups = "drop")
-    } else {
-      wpm_all <- reading %>%
-        filter(conditionName != "") %>%
-        group_by(conditionName, participant, experiment) %>%
-        dplyr::summarize(
-          pm = exp(mean(log(wordPerMin), na.rm = TRUE)),
-          log_var = stats::var(log(wordPerMin), na.rm = TRUE),
-          .groups = "drop")
+    if (length(stub_idx) > 0 && "session_index" %in% names(reading)) {
+      reading <- reading %>% filter(!session_index %in% stub_idx)
     }
-    wpm_all <- wpm_all %>%
-      filter(is.finite(pm), pm > 0) %>%
-      mutate(
-        sd = pm * sqrt(log_var),
-        parameter = "word per minute"
-      )
+    if ("session_index" %in% names(reading) && nrow(clocks) > 0) {
+      reading <- reading %>% left_join(clocks, by = "session_index")
+    }
+    wpm_rolled <- reading_wpm_by_csv(reading)
+    wpm_sessions <- wpm_rolled$each
+    wpm_all <- wpm_rolled$person
 
     wpm_summary_group <- c("conditionName", "experiment")
     if ("phase" %in% names(wpm_all) && any(nzchar(wpm_all$phase))) {
@@ -1958,16 +2157,26 @@ generate_threshold <-
     if ("phase" %in% names(wpm_summary) && !"phase" %in% names(threshold_summary)) {
       threshold_summary$phase <- ""
     }
+    if ("phase" %in% names(threshold_sessions) && !"phase" %in% names(wpm_sessions)) {
+      wpm_sessions$phase <- ""
+    }
+    if ("phase" %in% names(wpm_sessions) && !"phase" %in% names(threshold_sessions)) {
+      threshold_sessions$phase <- ""
+    }
 
     each_bind_cols <- c(
       "experiment", "participant", "conditionName", "parameter", "pm", "sd"
     )
-    if ("phase" %in% names(threshold_all) || "phase" %in% names(wpm_all)) {
+    if ("phase" %in% names(threshold_sessions) || "phase" %in% names(wpm_sessions)) {
       each_bind_cols <- c("phase", each_bind_cols)
     }
+    if ("session_time" %in% names(threshold_sessions) ||
+        "session_time" %in% names(wpm_sessions)) {
+      each_bind_cols <- c(each_bind_cols, "session_time")
+    }
     threshold_each <- dplyr::bind_rows(
-      threshold_all %>% select(any_of(each_bind_cols)),
-      wpm_all %>% select(any_of(each_bind_cols))
+      threshold_sessions %>% select(any_of(each_bind_cols)),
+      wpm_sessions %>% select(any_of(each_bind_cols))
     ) %>%
       mutate(m = round(pm, 3),
              sd = round(sd, 3)) %>%
@@ -1985,6 +2194,11 @@ generate_threshold <-
     )
     if ("phase" %in% names(threshold_each) && any(nzchar(na.omit(threshold_each$phase)))) {
       each_cols <- c("experiment", "phase", each_cols[-1])
+    }
+    if ("session_time" %in% names(threshold_each) &&
+        any(nzchar(na.omit(threshold_each$session_time)))) {
+      after <- if ("phase" %in% each_cols) match("phase", each_cols) else 1L
+      each_cols <- append(each_cols, "session_time", after = after)
     }
     threshold_each <- threshold_each %>% select(all_of(each_cols))
 
@@ -2046,7 +2260,7 @@ generate_threshold <-
                                 NA,
                                 str_split(block_condition,'_')[[1]][2])) %>% 
       select(any_of(c(
-        "experiment", "phase", "pavloviaSessionID", "participantID",
+        "experiment", "phase", "session_time", "pavloviaSessionID", "participantID",
         "age", "Grade", "conditionName", "block", "condition",
         "targetKind", "font", "questMeanAtEndOfTrialsLoop",
         "questSDAtEndOfTrialsLoop", "TrialsSentToQuest", "badTrials",
