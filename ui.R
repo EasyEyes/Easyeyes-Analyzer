@@ -25,8 +25,15 @@ library(shinyalert)
 shinyUI(
   navbarPage(
     id = "navbar",
-    title = div(textOutput("app_title"),
-                div(id = "timer", "00:00:00")),
+    title = div(
+      # Seed the static default so the header is visible in the initial HTML.
+      # Shiny can still replace it with the experiment name after upload.
+      htmltools::tagAppendChild(
+        textOutput("app_title"),
+        "EasyEyes Analyze"
+      ),
+      div(id = "timer", "00:00:00")
+    ),
     windowTitle = "EasyEyes Analysis",
     use_shiny_title(),
     header = tagList(

@@ -139,6 +139,53 @@ stopifnot(
   "Attempt children" %in% names(widget$x$data)
 )
 
+# Native child TRs must have one cell per visible parent column. Otherwise
+# values shift sideways when inserted into the real DataTables table. The
+# visible count comes from the widget's own columnDefs, so a newly hidden
+# column fails here instead of silently misaligning the rows.
+child_rows_html <- function(widget) {
+  html <- widget$x$data$`Attempt children`
+  html <- html[!is.na(html) & nzchar(html)]
+  unlist(regmatches(
+    html, gregexpr('<tr class="attempt-child-row">.*?</tr>', html)
+  ))
+}
+visible_child_cols <- function(widget) {
+  hidden <- unique(unlist(lapply(
+    widget$x$options$columnDefs,
+    function(def) if (isFALSE(def$visible)) def$targets else NULL
+  )))
+  ncol(widget$x$data) - length(hidden)
+}
+child_cell_counts <- function(widget) {
+  vapply(
+    child_rows_html(widget),
+    function(row) length(gregexpr("<td>", row, fixed = TRUE)[[1]]),
+    integer(1)
+  )
+}
+
+child_html <- widget$x$data$`Attempt children`[[1]]
+stopifnot(
+  length(child_rows_html(widget)) == 3L,
+  all(child_cell_counts(widget) == visible_child_cols(widget)),
+  !grepl("<thead|<th|<table", child_html)
+)
+
+# The device columns kept for the Plots histograms are hidden in the table, so
+# they must not occupy a child cell either.
+with_devices <- summary %>% mutate(screenWidthPx = 9377L, devicePixelRatio = 3)
+widget_devices <- render_summary_datatable(
+  primary_sessions_per_submission(with_devices),
+  unique(with_devices$`Prolific participant ID`),
+  all_attempts = with_devices
+)
+stopifnot(
+  all(c("screenWidthPx", "devicePixelRatio") %in% names(widget_devices$x$data)),
+  !grepl("9377", widget_devices$x$data$`Attempt children`[[1]], fixed = TRUE),
+  all(child_cell_counts(widget_devices) == visible_child_cols(widget_devices))
+)
+
 # Ungrouped display restores the historical marker on non-primary attempts
 # only. The successful primary attempt retains its real Prolific fields.
 ungrouped <- label_non_primary_attempts(summary)

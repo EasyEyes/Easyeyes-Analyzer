@@ -95,6 +95,89 @@
 .navbar {
   margin-bottom: 10px;
 }
+/* Lay the tabs out as a small grid so columns line up across rows. Use as many
+   columns as actually fit, and distribute the remaining space between them
+   instead of leaving the right half empty. Breakpoints follow the measured
+   label widths, not device classes. */
+.navbar .navbar-nav {
+  display: grid;
+  grid-template-columns: repeat(3, max-content);
+  justify-content: space-between;
+  width: 100%;
+  /* Bootstrap 3 gives this list -15px side margins, which would make it wider
+     than the window and push the page sideways. */
+  margin-left: 0;
+  margin-right: 0;
+}
+@media (min-width: 320px) {
+  .navbar .navbar-nav {
+    grid-template-columns: repeat(4, max-content);
+  }
+}
+@media (min-width: 474px) {
+  .navbar .navbar-nav {
+    grid-template-columns: repeat(6, max-content);
+  }
+}
+@media (min-width: 768px) {
+  .navbar .navbar-nav {
+    width: auto;
+    justify-content: start;
+  }
+}
+@media (min-width: 1000px) {
+  .navbar .navbar-nav {
+    grid-template-columns: repeat(12, max-content);
+  }
+}
+/* Bootstrap 3's .nav clearfix pseudo-elements would become grid items and
+   push the first tab of row one into the second column. */
+.navbar .navbar-nav::before,
+.navbar .navbar-nav::after {
+  content: none;
+  display: none;
+}
+/* Shiny renders an unlabelled first tab. Without dropping it, it occupies its
+   own grid cell and indents the first tab of every row after the first. */
+.navbar .navbar-nav > li:has(> a:empty) {
+  display: none;
+}
+.navbar .navbar-nav > li {
+  float: none;
+}
+.navbar .navbar-nav > li > a {
+  padding-left: 8px;
+  padding-right: 8px;
+  white-space: nowrap;
+}
+/* Reserve the bold label's width without taking visible space. Hover can then
+   use real bold type without resizing the grid or moving neighbouring tabs. */
+.navbar .navbar-nav > li > a::before {
+  content: attr(data-value);
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.navbar .navbar-nav > li > a[data-value="Anova"]::before {
+  content: "ANOVA";
+}
+.navbar .navbar-nav > li > a:hover,
+.navbar .navbar-nav > li > a:focus-visible {
+  font-weight: 700;
+}
+.navbar .navbar-nav > li > a:focus-visible {
+  outline: 2px solid rgba(0, 86, 179, 0.45);
+  outline-offset: -2px;
+}
+@media (min-width: 768px) {
+  .navbar .navbar-nav > li > a {
+    padding-left: 15px;
+    padding-right: 15px;
+  }
+}
 .dataTables_filter {
   float: left !important;
 }
@@ -440,31 +523,29 @@ span.warning-has-explanation {
 }
 
 /* Finder-like Prolific-attempt expansion */
+.attempt-primary-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  white-space: nowrap;
+}
+tbody td.information-control3 {
+  box-sizing: border-box;
+  min-width: 100px;
+}
 .attempt-expander {
   border: 0;
   background: transparent;
-  padding: 0 0.25em 0 0;
+  padding: 0;
   cursor: pointer;
   line-height: 1;
 }
-.attempt-children {
-  padding: 0.5em 1.5em;
-  overflow-x: auto;
+.attempt-child-row > td {
+  /* Match parent wrapping without letting long JSON or unbroken text change
+     the table's column widths while a group is expanded. */
+  white-space: normal;
+  overflow-wrap: anywhere;
   background: rgba(255, 255, 255, 0.45);
-}
-.attempt-children table {
-  border-collapse: collapse;
-  white-space: nowrap;
-}
-.attempt-children th,
-.attempt-children td {
-  padding: 0.25em 0.6em;
-  text-align: left;
-  vertical-align: top;
-}
-.attempt-children th {
-  border-bottom: 1px solid #bbb;
-  font-weight: 600;
 }
 
 /* Color RSVP separability footnote: wrap fully, no scroll box */

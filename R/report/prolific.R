@@ -31,7 +31,13 @@ source("R/utils/formSpree.R")
 read_prolific_from_zip <- function(zip_path, entry_name) {
   tmpf <- tempfile(fileext = ".csv")
   on.exit(unlink(tmpf), add = TRUE)
-  status <- system2("unzip", c("-p", zip_path, entry_name), stdout = tmpf, stderr = FALSE)
+  # system2() does not quote arguments: paths from a browser download contain
+  # spaces and parentheses, which the shell would otherwise choke on.
+  status <- system2(
+    "unzip",
+    c("-p", shQuote(zip_path), shQuote(entry_name)),
+    stdout = tmpf, stderr = FALSE
+  )
   if (!identical(status, 0L) || !file.exists(tmpf) || file.info(tmpf)$size == 0) {
     return(tibble())
   }

@@ -78,3 +78,9 @@ Open the project in RStudio and run the app, or:
 renv::restore()   # ensure dependencies are installed
 shiny::runApp()
 ```
+
+Terminal option:
+
+```bash
+Rscript -e 'shiny::runApp()'
+```

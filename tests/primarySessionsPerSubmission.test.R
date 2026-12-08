@@ -110,7 +110,8 @@ stopifnot(
   all(is.na(out_no_prolific$`Completion code`))
 )
 
-# Finder-like child content contains only hidden non-primary attempts.
+# Finder-like child content contains only hidden non-primary attempts. Each
+# child is a headerless row in the parent table, in the parent column order.
 primary_labeled <- primary_sessions_per_submission(df_labeled)
 child_html <- attempt_children_html(primary_labeled, df_labeled)
 stopifnot(
@@ -118,7 +119,62 @@ stopifnot(
   grepl("later-empty", child_html, fixed = TRUE),
   grepl("Tried again", child_html, fixed = TRUE),
   !grepl(">complete<", child_html, fixed = TRUE),
+  !grepl("<table", child_html, fixed = TRUE),
+  !grepl("<th", child_html, fixed = TRUE),
+  grepl(
+    '<tr class="attempt-child-row"><td>P1</td><td>S1</td><td>later-empty</td>',
+    child_html,
+    fixed = TRUE
+  ),
   attempt_children_html(primary_labeled[1, ], primary_labeled[1, ]) == ""
+)
+
+# Child cells use the parent's compact DISPLAY values, not raw detail payloads.
+# Full summaries remain untouched for downloads, plots, and the Pavlovia view.
+json <- '{"phase":"completed","outcome":{"type":"selected"},"selectedCamera":{"name":"Front Camera"}}'
+df_display <- df_labeled %>% mutate(
+  cameraAttempt = c("", json),
+  comment = c("", strrep("x", 1000)),
+  error = c("", "first<br>second"),
+  longTaskSec = c("", "1, 2, 3, 4"),
+  snapshotsLink = c(
+    "",
+    '<a href="https://example.com/snapshots?a=1&b=2" target="_blank">snapshots</a>'
+  )
+)
+child_display <- attempt_children_html(
+  primary_sessions_per_submission(df_display), df_display
+)
+stopifnot(
+  # Match cameraAttemptOutcomeText() without emitting thousands of JSON chars.
+  grepl("selected: Front Camera", child_display, fixed = TRUE),
+  !grepl('{"phase"', child_display, fixed = TRUE),
+  # Generic detail columns show the same 30-character preview as the parent.
+  grepl(paste0(strrep("x", 30), "..."), child_display, fixed = TRUE),
+  !grepl(strrep("x", 31), child_display, fixed = TRUE),
+  # Detail previews are plain text, not literal <br> markup.
+  grepl("first second", child_display, fixed = TRUE),
+  !grepl("&lt;br&gt;", child_display, fixed = TRUE),
+  # Match the parent's first-three long-task preview.
+  grepl("1, 2, 3, … (4)", child_display, fixed = TRUE),
+  # Keep genuine snapshot links, but never display their source markup.
+  grepl('<a href="https://example.com/snapshots?a=1&amp;b=2"', child_display, fixed = TRUE),
+  grepl(">snapshots</a>", child_display, fixed = TRUE),
+  !grepl("&lt;a", child_display, fixed = TRUE),
+  identical(df_display$comment[[2]], strrep("x", 1000)),
+  identical(df_display$cameraAttempt[[2]], json)
+)
+
+# A snapshot-shaped value must never smuggle an active URL into child HTML.
+df_unsafe_snapshot <- df_display
+df_unsafe_snapshot$snapshotsLink[[2]] <-
+  '<a href="javascript:alert(1)" target="_blank">snapshots</a>'
+unsafe_child <- attempt_children_html(
+  primary_sessions_per_submission(df_unsafe_snapshot), df_unsafe_snapshot
+)
+stopifnot(
+  !grepl("javascript:", unsafe_child, fixed = TRUE),
+  grepl("<td>snapshots</td>", unsafe_child, fixed = TRUE)
 )
 
 cat("primarySessionsPerSubmission tests passed\n")

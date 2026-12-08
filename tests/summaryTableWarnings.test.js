@@ -36,6 +36,11 @@ function warningClickHarness(raw, headers = {}, searchValue = "") {
   rowData[19] = raw;
 
   function $(arg) {
+    if (typeof arg === "string" && /^\s*<tr\b/.test(arg)) {
+      return (arg.match(/<tr\b[\s\S]*?<\/tr>/g) || []).map(
+        (outerHTML) => ({ nodeName: "tr", outerHTML }),
+      );
+    }
     if (arg && arg.__column !== undefined) {
       const api = {
         closest: () => ({}),
@@ -476,7 +481,8 @@ test("Existing external search is reapplied when the Sessions table initializes"
 test("Prolific primary attempt arrow expands and collapses child attempts", () => {
   const h = warningClickHarness("", { 41: "Attempt children" });
   h.rowData[4] = "SpicyY";
-  h.rowData[41] = "<table><tr><td>KindSi</td></tr></table>";
+  h.rowData[41] =
+    '<tr class="attempt-child-row"><td>KindSi</td></tr>';
   const rendered = h.window.renderAttemptPrimaryCell(
     "SpicyY",
     "display",
@@ -487,7 +493,9 @@ test("Prolific primary attempt arrow expands and collapses child attempts", () =
   const event = { preventDefault() {}, stopPropagation() {} };
   h.handlers["button.attempt-expander"].call(h.cells[4], event);
   assert.equal(h.child.shown, true);
-  assert.match(h.child.html, /KindSi/);
+  assert.equal(h.child.html[0].nodeName, "tr");
+  assert.match(h.child.html[0].outerHTML, /KindSi/);
+  assert.doesNotMatch(h.child.html[0].outerHTML, /<table|<th/);
   assert.equal(h.cells[4].__text, "▼");
   h.handlers["button.attempt-expander"].call(h.cells[4], event);
   assert.equal(h.child.shown, false);
@@ -498,6 +506,86 @@ test("Prolific primary attempt arrow expands and collapses child attempts", () =
     h.window.renderAttemptPrimaryCell("SpicyY", "display", h.rowData, 41),
     /attempt-expander/,
   );
+});
+
+test("Attempt disclosure and session ID share a nonwrapping inline container", () => {
+  const h = warningClickHarness("", { 41: "Attempt children" });
+  h.rowData[41] = '<tr class="attempt-child-row"><td>KindSi</td></tr>';
+  const rendered = h.window.renderAttemptPrimaryCell(
+    "SpicyYellowPasta895",
+    "display",
+    h.rowData,
+    41,
+  );
+  assert.match(
+    rendered,
+    /^<span class="attempt-primary-cell"><button type="button" class="attempt-expander"/,
+  );
+  assert.match(
+    read("www/ui.css"),
+    /\.attempt-primary-cell\s*\{[^}]*display:\s*inline-flex;[^}]*white-space:\s*nowrap;/s,
+  );
+  assert.match(
+    read("www/ui.css"),
+    /tbody td\.information-control3\s*\{[^}]*box-sizing:\s*border-box;[^}]*min-width:\s*100px;/s,
+  );
+});
+
+test("Narrow windows use full-width, aligned tab rows that fit", () => {
+  const css = read("www/ui.css");
+  assert.match(css, /\.navbar \.navbar-nav\s*\{[^}]*display:\s*grid;/s);
+  assert.match(css, /\.navbar \.navbar-nav\s*\{[^}]*justify-content:\s*space-between;/s);
+  assert.match(css, /\.navbar \.navbar-nav\s*\{[^}]*width:\s*100%;/s);
+  assert.match(css, /\.navbar \.navbar-nav > li\s*\{[^}]*float:\s*none;/s);
+  assert.match(css, /\.navbar \.navbar-nav > li > a\s*\{[^}]*white-space:\s*nowrap;/s);
+  assert.match(css, /\.navbar \.navbar-nav\s*\{[^}]*margin-left:\s*0;/s);
+  // Measured content fits with bold width reserved: two rows down to 474px,
+  // three down to 320px.
+  assert.match(css, /@media \(min-width: 320px\)[^}]*\{[^}]*repeat\(4, max-content\)/s);
+  assert.match(css, /@media \(min-width: 474px\)[^}]*\{[^}]*repeat\(6, max-content\)/s);
+  assert.match(css, /@media \(min-width: 1000px\)[^}]*\{[^}]*repeat\(12, max-content\)/s);
+  // Grid items: Bootstrap's .nav clearfix pseudo-elements would occupy a cell,
+  // and Shiny's unlabelled first tab would indent every row after the first.
+  assert.match(css, /\.navbar \.navbar-nav::before,[\s\S]*content:\s*none;/);
+  assert.match(css, /\.navbar \.navbar-nav > li:has\(> a:empty\)\s*\{\s*display:\s*none;/);
+  // Narrow tabs save space with padding, never a smaller font.
+  assert.doesNotMatch(css, /\.navbar \.navbar-nav[^{]*\{[^}]*font-size:/s);
+  assert.match(css, /\.navbar \.navbar-nav > li > a\s*\{[^}]*padding-left:\s*8px;/s);
+  assert.match(css, /@media \(min-width: 768px\)[\s\S]*padding-left:\s*15px;/);
+});
+
+test("Nav bold hover reserves its width and has no background effect", () => {
+  const css = read("www/ui.css");
+  const hover = css.match(
+    /\.navbar \.navbar-nav > li > a:hover,\s*\.navbar \.navbar-nav > li > a:focus-visible\s*\{([^}]*)\}/,
+  );
+  assert.ok(hover, "shared hover/focus rule");
+  assert.match(hover[1], /font-weight:\s*700;/);
+  assert.doesNotMatch(hover[1], /background|text-shadow|border-radius|color:/);
+  // A zero-height bold copy reserves each label's width before hover, so the
+  // max-content grid tracks do not resize when the real glyphs become bold.
+  const reserve = css.match(
+    /\.navbar \.navbar-nav > li > a::before\s*\{([^}]*)\}/,
+  );
+  assert.ok(reserve, "hidden bold-width reservation");
+  assert.match(reserve[1], /content:\s*attr\(data-value\);/);
+  assert.match(reserve[1], /height:\s*0;/);
+  assert.match(reserve[1], /visibility:\s*hidden;/);
+  assert.match(reserve[1], /font-weight:\s*700;/);
+  assert.match(css, /a\[data-value="Anova"\]::before\s*\{[^}]*content:\s*"ANOVA";/s);
+  assert.match(css, /\.navbar \.navbar-nav > li > a:focus-visible\s*\{[^}]*outline:/s);
+});
+
+test("The default app title is present in the initial HTML", () => {
+  const ui = read("ui.R");
+  // textOutput starts empty and otherwise waits for the Shiny websocket round
+  // trip before showing this completely static default.
+  assert.match(
+    ui,
+    /htmltools::tagAppendChild\(\s*textOutput\("app_title"\),\s*"EasyEyes Analyze"\s*\)/s,
+  );
+  // Keep the server renderer used to show the experiment name after upload.
+  assert.match(read("server.R"), /output\$app_title <- renderText\(/);
 });
 
 test("Sessions grouping checkbox defaults ON and is right aligned", () => {

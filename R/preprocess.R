@@ -231,40 +231,43 @@ empty_archive_names <- function(file) {
   unique(empty)
 }
 
+# Uploaded filenames are shown inside html = TRUE alerts, so escape them.
+html_escape_filename <- function(x) {
+  x <- gsub("&", "&amp;", as.character(x), fixed = TRUE)
+  x <- gsub("<", "&lt;", x, fixed = TRUE)
+  gsub(">", "&gt;", x, fixed = TRUE)
+}
+
 empty_archive_warning_html <- function(names) {
   names <- unique(as.character(names))
   names <- names[!is.na(names) & nzchar(names)]
   if (length(names) == 0L) {
     return(NULL)
   }
-  escape <- function(x) {
-    x <- gsub("&", "&amp;", x, fixed = TRUE)
-    x <- gsub("<", "&lt;", x, fixed = TRUE)
-    gsub(">", "&gt;", x, fixed = TRUE)
-  }
   icon <- "\u26A0\uFE0F "
   if (length(names) == 1L) {
-    paste0(icon, escape(names), " is empty.")
+    paste0(icon, html_escape_filename(names), " is empty.")
   } else {
-    paste0(icon, "These archives are empty:<br>", paste(escape(names), collapse = "<br>"))
+    paste0(
+      icon, "These archives are empty:<br>",
+      paste(html_escape_filename(names), collapse = "<br>")
+    )
   }
 }
 
 # Helper function to normalize filenames by removing browser download suffixes
 normalize_filename <- function(filename) {
-  # Remove browser download suffixes on duplicate filenames
-  # Patterns handled:
-  # - " (1)", " (2)", etc. - Standard macOS/Windows/Chrome pattern
-  # - "_(1)", "_(2)", etc. - Underscore variant (e.g. .results_(1).zip)
-  # - " - Copy", " - Copy (1)" - Some Windows patterns  
+  # Remove browser download suffixes on duplicate filenames.
+  # Renamers insert their counter before the LAST extension, so the suffix lands
+  # inside the stem: "ColorRsvp21.results" + "(1)" + ".zip". Patterns handled:
+  # - "(1)", " (1)" - Firefox writes no space, Chrome/macOS write one
+  # - "_(1)" - Underscore variant (e.g. .results_(1).zip)
+  # - " - Copy", " - Copy (1)" - Some Windows patterns
   # - ".1", ".2" - Alternative numbering pattern
-  # - Case insensitive matching
-  
-  # Remove " (number)" pattern (most common)
-  normalized <- gsub("\\s+\\([0-9]+\\)(?=\\.[^.]*$)", "", filename, perl = TRUE)
-  
-  # Remove "_(number)" pattern (e.g. .results_(1).zip from browser downloads)
-  normalized <- gsub("_\\([0-9]+\\)(?=\\.[^.]*$)", "", normalized, perl = TRUE)
+
+  # Remove "(number)", optional space, optional underscore (most common).
+  # One pattern, because the space is the renamer's choice, not a signal.
+  normalized <- gsub("\\s*_?\\([0-9]+\\)(?=\\.[^.]*$)", "", filename, perl = TRUE)
   
   # Remove " - Copy" and " - Copy (number)" patterns
   normalized <- gsub(
@@ -351,10 +354,16 @@ score_pretest_table <- function(pretest) {
   score
 }
 
-read_pretest_raw <- function(source, entry = NULL, tmp = tempdir()) {
+read_pretest_raw <- function(source, entry = NULL, tmp = tempdir(), xlsx = NULL) {
   tryCatch({
     target <- if (!is.null(entry)) entry else source
-    is_xlsx <- grepl("pretest\\.xlsx$", target, ignore.case = TRUE)
+    # A direct upload is identified by its name, not by the temporary path
+    # Shiny gives it, which need not carry the .xlsx ending.
+    is_xlsx <- if (is.null(xlsx)) {
+      grepl("pretest\\.xlsx$", target, ignore.case = TRUE)
+    } else {
+      isTRUE(xlsx)
+    }
 
     if (!is.null(entry)) {
       if (is_xlsx) {
@@ -528,17 +537,23 @@ is_persian_status_filename <- function(name) {
 
 check_file_names <- function(file) {
   file_names <- file$name
-  valid_endings <- c(".results.zip", ".csv", ".prolific.csv", ".pretest.xlsx")
-  
+
+  # Literal, case-insensitive suffix match: the dots in ".results.zip" must not
+  # match any character, and an upper-case ending is read the same way by
+  # read_files(). endsWith() compares text, so no regex escaping is needed.
+  valid_endings <- tolower(c(
+    ".results.zip", ".csv", ".prolific.csv", ".pretest.xlsx"
+  ))
+
   # Normalize filenames to handle browser download suffixes
-  normalized_names <- sapply(file_names, normalize_filename)
-  
-  is_valid <- sapply(seq_along(normalized_names), function(i) {
-    name <- normalized_names[[i]]
-    any(sapply(valid_endings, function(ext) {
-      grepl(paste0(ext, "$"), name)
-    })) || is_persian_status_filename(file_names[[i]])
-  })
+  normalized_names <- tolower(sapply(file_names, normalize_filename))
+
+  is_valid <- vapply(seq_along(normalized_names), function(i) {
+    isTRUE(
+      any(endsWith(normalized_names[[i]], valid_endings)) ||
+        is_persian_status_filename(file_names[[i]])
+    )
+  }, logical(1))
   invalid_files <- file_names[!is_valid]
 
   # Empty archives are warnings, handled by empty_archive_names(); do not block.
@@ -549,7 +564,7 @@ check_file_names <- function(file) {
 
   paste0(
     "Incompatible filename(s):<br>",
-    paste(invalid_files, collapse = ", "),
+    paste(html_escape_filename(invalid_files), collapse = ", "),
     "<br><br>",
     "Compatible filenames must have one of these endings:<br>",
     "&nbsp;&nbsp;&nbsp;• .results.zip<br>",
@@ -557,7 +572,7 @@ check_file_names <- function(file) {
     "&nbsp;&nbsp;&nbsp;• .prolific.csv<br>",
     "&nbsp;&nbsp;&nbsp;• .pretest.xlsx<br>",
     "&nbsp;&nbsp;&nbsp;• Persian_Study_Participant_Status.xlsx<br>",
-    "<em>Note: Browser download suffixes like ' (1)' ",
+    "<em>Note: Browser download suffixes like '(1)', ' (1)', ",
     "or '_(1)' are automatically ignored.</em>"
   )
 }
@@ -1113,6 +1128,10 @@ read_files <- function(file, progress = NULL){
     }
     log_debug("Processing file ", i, "/", n, ": ", file_names[i])
     t <- tibble(placeholder = "")
+    # Classify on the normalized name: check_file_names() accepts browser
+    # suffixes, so a name like "Reading.pretest(1).xlsx" must still reach the
+    # pretest reader instead of falling through unread.
+    normalized_name <- normalize_filename(file_names[i])
 
     if (is_persian_status_filename(file_names[i])) {
       if (is.null(status_from_upload)) {
@@ -1125,21 +1144,24 @@ read_files <- function(file, progress = NULL){
       next
     }
     
-    is_pretest <- grepl("pretest.xlsx", file_names[i]) |
-      grepl("pretest.csv", file_names[i])
+    is_pretest <- grepl("pretest\\.xlsx$", normalized_name, ignore.case = TRUE) |
+      grepl("pretest\\.csv$", normalized_name, ignore.case = TRUE)
     if (is_pretest) {
-      pretest <- read_pretest_raw(file_list[i])
+      pretest <- read_pretest_raw(
+        file_list[i],
+        xlsx = grepl("\\.xlsx$", normalized_name, ignore.case = TRUE)
+      )
       pretest <- apply_pretest_post_read_standardization(pretest)
     }
 
-    if (grepl("prolific\\.csv$", file_names[i], ignore.case = TRUE)) {
+    if (grepl("prolific\\.csv$", normalized_name, ignore.case = TRUE)) {
       prolificDT <- append_prolific_rows(
         prolificDT, read_prolific(file_list[i])
       )
       next
     }
 
-    if (grepl(".csv", file_names[i]) & !grepl("pretest.csv", file_names[i])) {
+    if (grepl("\\.csv$", normalized_name, ignore.case = TRUE) && !is_pretest) {
       try({
         t <- data.table::fread(
           file_list[i], data.table = FALSE, showProgress = FALSE
@@ -1163,7 +1185,7 @@ read_files <- function(file, progress = NULL){
       experiment <- parsed$experiment
       j <- parsed$j
     }
-    if (grepl(".zip", file_names[i])) {
+    if (grepl("\\.zip$", normalized_name, ignore.case = TRUE)) {
       log_debug("ZIP detected: ", file_names[i])
       zl <- tryCatch(
         zip::zip_list(file_list[i]),

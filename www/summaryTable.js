@@ -625,8 +625,10 @@
         : data;
     if (!row[childrenIdx]) return text;
     return (
-      '<button type="button" class="attempt-expander" aria-expanded="false" title="Show other attempts">▶</button> ' +
-      text
+      '<span class="attempt-primary-cell">' +
+      '<button type="button" class="attempt-expander" aria-expanded="false" title="Show other attempts">▶</button>' +
+      text +
+      "</span>"
     );
   };
 
@@ -764,7 +766,9 @@
         row.child.hide();
         button.text("▶").attr("aria-expanded", "false").attr("title", "Show other attempts");
       } else {
-        row.child(row.data()[attemptChildrenIdx]).show();
+        // TR nodes become rows in the original table, not a nested table.
+        // This preserves the existing headings, column order, and widths.
+        row.child($(row.data()[attemptChildrenIdx])).show();
         button.text("▼").attr("aria-expanded", "true").attr("title", "Hide other attempts");
       }
     });

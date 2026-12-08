@@ -13,6 +13,10 @@ data_table_call_back <- paste(
   "}"
 )
 
+# Sessions columns kept for the Plots device histograms but hidden in the table.
+# Child rows must skip exactly the same columns, or every value shifts left.
+summary_hidden_columns <- c("screenWidthPx", "devicePixelRatio")
+
 get_lateness_and_duration <- function(all_files) {
   required <- c(
     "participant", "date",
@@ -1284,8 +1288,9 @@ label_non_primary_attempts <- function(df) {
     )
 }
 
-# HTML for Finder-like child rows. Only non-primary attempts are hidden in
-# the child table; the primary attempt remains the top-level row.
+# Headerless TR elements for Finder-like child rows. DataTables inserts TR
+# nodes directly into the parent table, so every value uses the original
+# Sessions column and width. Only non-primary attempts are hidden.
 attempt_children_html <- function(primary, all_attempts) {
   if (is.null(primary) || nrow(primary) == 0) return(character(0))
   required <- c(
@@ -1295,12 +1300,10 @@ attempt_children_html <- function(primary, all_attempts) {
   if (is.null(all_attempts) || !all(required %in% names(all_attempts))) {
     return(rep("", nrow(primary)))
   }
-  child_cols <- c(
-    "Prolific participant ID", "Prolific session ID", "Pavlovia session ID",
-    "device type", "system", "browser", "date", "Prolific min",
-    "Prolific status", "Completion code", "ok", "unmetNeeds",
-    "error", "warning", "Attempt end"
-  )
+  # Match the visible parent columns, omitting helpers hidden by
+  # render_summary_datatable(). The hidden resolution_width and Attempt
+  # children columns are added later and therefore are not in primary here.
+  child_cols <- setdiff(names(primary), summary_hidden_columns)
   labeled <- label_non_primary_attempts(all_attempts)
   child_cols <- child_cols[child_cols %in% names(labeled)]
   group_keys <- submission_attempt_key(labeled)
@@ -1308,15 +1311,95 @@ attempt_children_html <- function(primary, all_attempts) {
   primary_group_keys <- submission_attempt_key(primary)
   primary_attempt_keys <- attempt_display_key(primary)
 
+  # Match the plain-text part of the parent JS renderers. Child rows are not
+  # DataTables rows, so columnDefs cannot do this projection for us.
+  plain_text <- function(x) {
+    x <- as.character(x)
+    x[is.na(x)] <- ""
+    x <- gsub("<br\\s*/?>", "\n", x, ignore.case = TRUE, perl = TRUE)
+    x <- gsub("<[^>]+>", " ", x, perl = TRUE)
+    trimws(gsub("\\s+", " ", x, perl = TRUE))
+  }
+  preview_text <- function(x) {
+    x <- plain_text(x)
+    long <- nchar(x, type = "chars") > 30L
+    x[long] <- paste0(substr(x[long], 1L, 30L), "...")
+    x
+  }
+  scalar_text <- function(x, default = "") {
+    if (is.null(x) || length(x) == 0L) return(default)
+    value <- as.character(x[[1]])
+    if (is.na(value) || !nzchar(value)) default else value
+  }
+  # Keep in sync with cameraAttemptOutcomeText() in www/summaryTable.js.
+  camera_text <- function(x) {
+    raw <- scalar_text(x)
+    parsed <- tryCatch(
+      jsonlite::fromJSON(raw, simplifyVector = FALSE),
+      error = function(e) NULL
+    )
+    if (!is.list(parsed) || is.null(names(parsed))) return(preview_text(raw))
+    outcome <- if (is.list(parsed$outcome)) parsed$outcome else list()
+    reason <- scalar_text(outcome$reason)
+    if (nzchar(reason)) return(reason)
+    type <- scalar_text(outcome$type)
+    if (identical(type, "selected")) {
+      camera <- if (is.list(parsed$selectedCamera)) {
+        scalar_text(parsed$selectedCamera$name, "camera")
+      } else {
+        "camera"
+      }
+      return(paste("selected:", camera))
+    }
+    if (nzchar(type)) return(type)
+    paste("pending:", scalar_text(parsed$phase, "unknown"))
+  }
+  # Keep in sync with formatLongTaskSecCellDisplay().
+  long_task_text <- function(x) {
+    values <- trimws(strsplit(plain_text(x), ",", fixed = TRUE)[[1]])
+    values <- values[nzchar(values)]
+    if (length(values) == 0L) return("")
+    preview <- paste(head(values, 3L), collapse = ", ")
+    if (length(values) > 3L) {
+      preview <- paste0(preview, ", … (", length(values), ")")
+    }
+    preview
+  }
+  snapshot_html <- function(x) {
+    raw <- scalar_text(x)
+    if (!nzchar(raw)) return("")
+    pattern <- '^<a href="([^"]*)" target="_blank">snapshots</a>$'
+    if (!grepl(pattern, raw)) return("snapshots")
+    url <- sub(pattern, "\\1", raw)
+    # Do not turn arbitrary uploaded HTML or javascript: URLs into markup.
+    if (!grepl("^https?://", url, ignore.case = TRUE)) return("snapshots")
+    as.character(htmltools::tags$a(
+      href = url, target = "_blank", rel = "noopener noreferrer", "snapshots"
+    ))
+  }
+
+  display <- labeled
+  detail_cols <- intersect(c(
+    "unmetNeeds", "error", "warning", "Computer 51 deg",
+    "Loudspeaker", "Microphone", "comment"
+  ), child_cols)
+  for (col in detail_cols) display[[col]] <- preview_text(display[[col]])
+  if ("cameraAttempt" %in% child_cols) {
+    display$cameraAttempt <- vapply(
+      display$cameraAttempt, camera_text, character(1)
+    )
+  }
+  if ("longTaskSec" %in% child_cols) {
+    display$longTaskSec <- vapply(
+      display$longTaskSec, long_task_text, character(1)
+    )
+  }
+
   escape_html <- function(x) {
     x <- as.character(x)
     x[is.na(x)] <- ""
     htmltools::htmlEscape(x)
   }
-  header <- paste0(
-    "<tr>", paste0("<th>", escape_html(child_cols), "</th>", collapse = ""),
-    "</tr>"
-  )
   vapply(seq_len(nrow(primary)), function(i) {
     rows <- which(
       group_keys == primary_group_keys[[i]] &
@@ -1324,18 +1407,22 @@ attempt_children_html <- function(primary, all_attempts) {
     )
     if (length(rows) == 0) return("")
     body <- vapply(rows, function(j) {
-      values <- escape_html(unlist(labeled[j, child_cols, drop = FALSE], use.names = FALSE))
+      cells <- vapply(child_cols, function(col) {
+        value <- display[[col]][[j]]
+        content <- if (identical(col, "snapshotsLink")) {
+          snapshot_html(value) # sanitized HTML, not escaped a second time
+        } else {
+          escape_html(value)
+        }
+        paste0("<td>", content, "</td>")
+      }, character(1))
       paste0(
-        "<tr>", paste0("<td>", values, "</td>", collapse = ""), "</tr>"
+        '<tr class="attempt-child-row">',
+        paste0(cells, collapse = ""),
+        "</tr>"
       )
     }, character(1))
-    paste0(
-      '<div class="attempt-children"><table><thead>',
-      header,
-      '</thead><tbody>',
-      paste0(body, collapse = ""),
-      '</tbody></table></div>'
-    )
+    paste0(body, collapse = "")
   }, character(1))
 }
 
@@ -1366,7 +1453,7 @@ render_summary_datatable <- function(dt, prolific_id, all_attempts = NULL) {
   res_col   <- which(names(dt) == "resolution")
   width_col <- which(names(dt) == "resolution_width")
   # Kept for Plots device histograms; not shown in Sessions table.
-  hide_hist_cols <- which(names(dt) %in% c("screenWidthPx", "devicePixelRatio"))
+  hide_hist_cols <- which(names(dt) %in% summary_hidden_columns)
   # DT with default rownames: JS col 0 = rownames, data col j -> JS index j
   prolific_col <- which(names(dt) == "Prolific participant ID")
   unmet_col <- which(names(dt) == "unmetNeeds")
