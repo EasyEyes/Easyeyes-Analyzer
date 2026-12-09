@@ -1,21 +1,25 @@
 # ColorRsvp / Legge relative-transparency plots.
-# Confirmed mapping (Denis, 2026-11):
-#   Block 16: QUEST thresholdParameter=fontTransparency → threshold = 10^questMean
-#   Blocks 17 / 18 / 19: speed at fontTransparency 1.0 / 0.22 / 0.05
-#   Color from conditionName (Black / Red / Green / Blue / White)
-#   Normalized transparency = actual / threshold (linear)
-# Multi-archive (e.g. ColorRsvp17 + ColorRsvp21, same people): geometric mean
-# per Prolific ID × color (× actual transparency for speed). White is new in
-# later runs → usually one session only.
+# A staircase is classified from the CSV parameters, not from block number
+# or from the wording of a particular experiment:
+#   thresholdParameter fontTransparency + targetKind rsvpReading
+#     → transparency threshold = 10^questMean
+#   thresholdParameter targetDurationSec + targetKind rsvpReading
+#     → reading speed at the fontTransparency value recorded on that condition
+# Color comes from fontColorRGBA / fontColorName (UniqueYellowEq, or an RGB
+# triple). conditionName is only a fallback, including to skip "practice".
+# Normalized transparency = actual / threshold (linear).
+# Multi-archive (same people): geometric mean per Prolific ID × color
+# (× actual transparency for speed).
 
-# Display / factor order: White, Black, Blue, Red, Green.
+# Display / factor order: White, Black, Blue, Red, Green, Yellow.
 # White is drawn as an empty black circle (not a filled gray disk).
 color_rsvp_text_colors <- c(
   White = "#000000",
   Black = "#000000",
   Blue = "#377EB8",
   Red = "#E41A1C",
-  Green = "#4DAF4A"
+  Green = "#4DAF4A",
+  Yellow = "#E69F00"
 )
 
 # Shape used for White in the color legend / White points (empty circle).
@@ -28,16 +32,99 @@ color_rsvp_participant_shapes <- c(
   19, 20, 21, 22, 23, 24, 25
 )
 
-parse_color_rsvp_text_color <- function(condition_name) {
-  nm <- as.character(condition_name)
-  out <- rep(NA_character_, length(nm))
-  # White before other colors so names like "WhiteRed…" (unlikely) stay White.
-  out[grepl("white", nm, ignore.case = TRUE)] <- "White"
-  out[grepl("black", nm, ignore.case = TRUE)] <- "Black"
-  out[grepl("red", nm, ignore.case = TRUE)] <- "Red"
-  out[grepl("green", nm, ignore.case = TRUE)] <- "Green"
-  out[grepl("blue", nm, ignore.case = TRUE)] <- "Blue"
+# Known words, longest-first so "yellow" is not a problem and "gray"/"grey" agree.
+color_rsvp_color_words <- c(
+  "White", "Black", "Yellow", "Green", "Blue", "Red",
+  "Orange", "Purple", "Cyan", "Magenta", "Brown", "Pink", "Gray", "Grey"
+)
+
+color_rsvp_name_from_text <- function(x) {
+  x <- as.character(x)
+  out <- rep(NA_character_, length(x))
+  known <- !is.na(x) & nzchar(trimws(x))
+  for (w in color_rsvp_color_words) {
+    hit <- known & is.na(out) & grepl(w, x, ignore.case = TRUE)
+    out[hit] <- if (tolower(w) == "grey") "Gray" else tools::toTitleCase(tolower(w))
+  }
   out
+}
+
+# UniqueYellowEq, "0, 0, 0, 1", or "0.5819, 0, 0, 1".
+color_rsvp_name_from_rgba <- function(x) {
+  x <- trimws(as.character(x))
+  out <- color_rsvp_name_from_text(x)
+  need <- is.na(out) & !is.na(x) & nzchar(x) & grepl("[0-9]", x)
+  if (!any(need)) return(out)
+  parts <- strsplit(gsub("[[:space:]]+", "", x[need]), ",", fixed = FALSE)
+  parsed <- vapply(parts, function(p) {
+    v <- suppressWarnings(as.numeric(p))
+    if (length(v) < 3 || any(!is.finite(v[1:3]))) return(NA_character_)
+    r <- v[[1]]
+    g <- v[[2]]
+    b <- v[[3]]
+    if (r >= 0.85 && g >= 0.85 && b >= 0.85) return("White")
+    if (r <= 0.08 && g <= 0.08 && b <= 0.08) return("Black")
+    if (r > 0.2 && g > 0.2 && b < 0.5 * min(r, g)) return("Yellow")
+    if (g > 0.2 && b > 0.2 && r < 0.5 * min(g, b)) return("Cyan")
+    if (r > 0.2 && b > 0.2 && g < 0.5 * min(r, b)) return("Magenta")
+    c("Red", "Green", "Blue")[[which.max(c(r, g, b))]]
+  }, character(1))
+  out[need] <- parsed
+  out
+}
+
+# CSV color fields first. conditionName only when those fields are empty.
+color_rsvp_color_from_fields <- function(font_color_name = NULL,
+                                          font_color_rgba = NULL,
+                                          condition_name = NULL) {
+  n <- max(
+    length(font_color_name),
+    length(font_color_rgba),
+    length(condition_name),
+    1L
+  )
+  blank <- rep(NA_character_, n)
+  from_name <- if (is.null(font_color_name)) blank else color_rsvp_name_from_text(font_color_name)
+  from_rgba <- if (is.null(font_color_rgba)) blank else color_rsvp_name_from_rgba(font_color_rgba)
+  from_cond <- if (is.null(condition_name)) blank else color_rsvp_name_from_text(condition_name)
+  dplyr::coalesce(from_name, from_rgba, from_cond)
+}
+
+parse_color_rsvp_text_color <- function(condition_name) {
+  color_rsvp_name_from_text(condition_name)
+}
+
+# Levels actually present, known colors first, then any new name.
+color_rsvp_present_levels <- function(x) {
+  present <- unique(as.character(x))
+  present <- present[!is.na(present) & nzchar(present)]
+  known <- intersect(names(color_rsvp_text_colors), present)
+  extra <- sort(setdiff(present, names(color_rsvp_text_colors)))
+  c(known, extra)
+}
+
+color_rsvp_palette <- function(levels) {
+  extra <- setdiff(levels, names(color_rsvp_text_colors))
+  extra_cols <- if (length(extra) == 0) {
+    character()
+  } else {
+    stats::setNames(
+      grDevices::hcl(
+        h = seq(15, 345, length.out = length(extra)),
+        c = 70,
+        l = 50
+      ),
+      extra
+    )
+  }
+  c(color_rsvp_text_colors, extra_cols)[levels]
+}
+
+color_rsvp_apply_color_factor <- function(d) {
+  levs <- color_rsvp_present_levels(d$text_color)
+  d$text_color <- factor(as.character(d$text_color), levels = levs)
+  attr(d, "color_levels") <- levs
+  d
 }
 
 # Stable ID across retests (nicknames change between ColorRsvp17 and 21).
@@ -148,30 +235,18 @@ parse_color_rsvp_actual_transparency <- function(condition_name,
     out <- rep(NA_real_, length(nm))
   }
 
-  # Prefer values encoded in conditionName (reliable on quest-end rows).
-  from_name <- dplyr::case_when(
-    grepl("\\b1\\.0\\b|\\b1\\b.*fontTransparency", nm, ignore.case = TRUE) &
-      grepl("fontTransparency", nm, ignore.case = TRUE) &
-      !grepl("threshold", nm, ignore.case = TRUE) ~ 1.0,
-    grepl("0\\.22", nm) ~ 0.22,
-    grepl("0\\.05", nm) ~ 0.05,
-    TRUE ~ NA_real_
+  # The fontTransparency column is the level on a speed condition.
+  # Fall back to a number written in the condition name when that column is empty.
+  is_level <- !grepl("threshold", nm, ignore.case = TRUE)
+  nums <- sub(
+    "(?i).*?([0-9]*\\.?[0-9]+)\\s*fontTransparency.*",
+    "\\1",
+    nm,
+    perl = TRUE
   )
-  out <- dplyr::coalesce(from_name, out)
-
-  if (!is.null(block)) {
-    b <- suppressWarnings(as.integer(block))
-    out <- dplyr::coalesce(
-      out,
-      dplyr::case_when(
-        b == 17L ~ 1.0,
-        b == 18L ~ 0.22,
-        b == 19L ~ 0.05,
-        TRUE ~ NA_real_
-      )
-    )
-  }
-  out
+  parsed <- suppressWarnings(as.numeric(ifelse(nums == nm, NA_character_, nums)))
+  from_name <- ifelse(is_level & is.finite(parsed), parsed, NA_real_)
+  dplyr::coalesce(out, from_name)
 }
 
 # One quest-end row per block_condition from a session file.
@@ -196,7 +271,8 @@ color_rsvp_session_quest_ends <- function(df, sm = NULL) {
     fill_cols <- intersect(
       c(
         "thresholdParameter", "fontTransparency", "fontColorRGBA",
-        "actualFontTransparency", "block", "block_condition", "participant"
+        "fontColorName", "actualFontTransparency", "block", "block_condition",
+        "participant"
       ),
       names(df)
     )
@@ -258,7 +334,19 @@ color_rsvp_session_quest_ends <- function(df, sm = NULL) {
       } else {
         NA_real_
       },
-      text_color = parse_color_rsvp_text_color(conditionName),
+      fontColorRGBA = if ("fontColorRGBA" %in% names(.)) {
+        as.character(fontColorRGBA)
+      } else {
+        NA_character_
+      },
+      fontColorName = if ("fontColorName" %in% names(.)) {
+        as.character(fontColorName)
+      } else {
+        NA_character_
+      },
+      text_color = color_rsvp_color_from_fields(
+        fontColorName, fontColorRGBA, conditionName
+      ),
       is_practice = grepl("practice", conditionName, ignore.case = TRUE)
     ) %>%
     dplyr::filter(!is.na(text_color), !is_practice)
@@ -301,15 +389,7 @@ extract_color_rsvp_thresholds <- function(data_list, summary_list = NULL) {
     prolific_id <- color_rsvp_prolific_id_from_df(df, ends)
 
     ends %>%
-      dplyr::filter(
-        (block == 16L) |
-          (
-            grepl("threshold", conditionName, ignore.case = TRUE) &
-              grepl("fontTransparency", conditionName, ignore.case = TRUE) &
-              !grepl("practice", conditionName, ignore.case = TRUE)
-          )
-      ) %>%
-      dplyr::filter(is.na(block) | block == 16L) %>%
+      dplyr::filter(tolower(trimws(thresholdParameter)) == "fonttransparency") %>%
       dplyr::mutate(
         participant = dplyr::coalesce(
           dplyr::na_if(trimws(as.character(participant)), ""),
@@ -385,13 +465,7 @@ extract_color_rsvp_speeds <- function(data_list, summary_list = NULL) {
         actual_transparency = parse_color_rsvp_actual_transparency(
           conditionName, fontTransparency, block
         ),
-        is_speed = block %in% c(17L, 18L, 19L) |
-          (
-            !grepl("threshold", conditionName, ignore.case = TRUE) &
-              grepl("fontTransparency", conditionName, ignore.case = TRUE) &
-              grepl("RSVP", conditionName, ignore.case = TRUE)
-          ) |
-          tolower(thresholdParameter) == "targetdurationsec"
+        is_speed = tolower(trimws(thresholdParameter)) == "targetdurationsec"
       ) %>%
       dplyr::filter(is_speed, is.finite(actual_transparency), actual_transparency > 0) %>%
       dplyr::mutate(
@@ -491,16 +565,15 @@ color_rsvp_n_participants <- function(d) {
   as.integer(dplyr::n_distinct(ids[!is.na(ids) & nzchar(as.character(ids))]))
 }
 
-color_rsvp_scale_color <- function() {
+color_rsvp_scale_color <- function(levels = NULL) {
+  if (is.null(levels) || length(levels) == 0) {
+    levels <- color_rsvp_color_levels
+  }
   # White → empty black circle in the color legend; others → solid disks.
-  guide_shapes <- ifelse(
-    color_rsvp_color_levels == "White",
-    color_rsvp_white_shape,
-    16L
-  )
+  guide_shapes <- ifelse(levels == "White", color_rsvp_white_shape, 16L)
   ggplot2::scale_color_manual(
-    values = color_rsvp_text_colors,
-    breaks = color_rsvp_color_levels,
+    values = color_rsvp_palette(levels),
+    breaks = levels,
     drop = FALSE,
     name = "Text color",
     guide = ggplot2::guide_legend(
@@ -885,11 +958,9 @@ plot_color_threshold_individual <- function(data_list, summary_list = NULL) {
   d <- extract_color_rsvp_thresholds(data_list, summary_list)
   if (nrow(d) == 0) return(NULL)
 
-  d <- d %>%
-    dplyr::mutate(
-      text_color = factor(text_color, levels = color_rsvp_color_levels)
-    ) %>%
-    dplyr::filter(!is.na(text_color))
+  d <- color_rsvp_apply_color_factor(d)
+  color_levels <- attr(d, "color_levels")
+  d <- d %>% dplyr::filter(!is.na(text_color))
   if (nrow(d) == 0) return(NULL)
 
   n_part <- color_rsvp_n_participants(d)
@@ -908,7 +979,7 @@ plot_color_threshold_individual <- function(data_list, summary_list = NULL) {
     ggplot2::geom_line(color = "gray55", linewidth = 0.4, alpha = 0.8) +
     color_rsvp_geom_points(d, size = 2.8) +
     color_rsvp_n_annotation(n_part) +
-    color_rsvp_scale_color() +
+    color_rsvp_scale_color(color_levels) +
     color_rsvp_shape_scale(d$participant) +
     ggplot2::scale_y_log10(
       limits = ylim,
@@ -925,7 +996,7 @@ plot_color_threshold_individual <- function(data_list, summary_list = NULL) {
     color_rsvp_theme()
 
   color_rsvp_tag_panel_size(
-    p, ylim = ylim, n_cat_x = length(color_rsvp_color_levels), n_legend = n_part
+    p, ylim = ylim, n_cat_x = length(color_levels), n_legend = n_part
   )
 }
 
@@ -934,11 +1005,9 @@ plot_color_threshold_geomean <- function(data_list, summary_list = NULL) {
   d <- extract_color_rsvp_thresholds(data_list, summary_list)
   if (nrow(d) == 0) return(NULL)
 
-  d <- d %>%
-    dplyr::mutate(
-      text_color = factor(text_color, levels = color_rsvp_color_levels)
-    ) %>%
-    dplyr::filter(!is.na(text_color))
+  d <- color_rsvp_apply_color_factor(d)
+  color_levels <- attr(d, "color_levels")
+  d <- d %>% dplyr::filter(!is.na(text_color))
   if (nrow(d) == 0) return(NULL)
 
   n_part <- color_rsvp_n_participants(d)
@@ -985,7 +1054,7 @@ plot_color_threshold_geomean <- function(data_list, summary_list = NULL) {
       color = "black"
     ) +
     color_rsvp_n_annotation(n_part) +
-    color_rsvp_scale_color() +
+    color_rsvp_scale_color(color_levels) +
     ggplot2::scale_y_log10(
       limits = ylim,
       breaks = color_rsvp_log_breaks_1_3(ylim),
@@ -1000,7 +1069,7 @@ plot_color_threshold_geomean <- function(data_list, summary_list = NULL) {
     ) +
     color_rsvp_theme()
 
-  color_rsvp_tag_panel_size(p, ylim = ylim, n_cat_x = length(color_rsvp_color_levels))
+  color_rsvp_tag_panel_size(p, ylim = ylim, n_cat_x = length(color_levels))
 }
 
 # 3) Individual speed vs normalized transparency
@@ -1008,11 +1077,9 @@ plot_color_speed_normalized_individual <- function(data_list, summary_list = NUL
   d <- prepare_color_rsvp_normalized_speed(data_list, summary_list)
   if (nrow(d) == 0) return(NULL)
 
-  d <- d %>%
-    dplyr::mutate(
-      text_color = factor(text_color, levels = color_rsvp_color_levels)
-    ) %>%
-    dplyr::filter(!is.na(text_color))
+  d <- color_rsvp_apply_color_factor(d)
+  color_levels <- attr(d, "color_levels")
+  d <- d %>% dplyr::filter(!is.na(text_color))
   if (nrow(d) == 0) return(NULL)
 
   n_part <- color_rsvp_n_participants(d)
@@ -1032,7 +1099,7 @@ plot_color_speed_normalized_individual <- function(data_list, summary_list = NUL
     ggplot2::geom_line(linewidth = 0.35, alpha = 0.75) +
     color_rsvp_geom_points(d, size = 2.6) +
     color_rsvp_n_annotation(n_part) +
-    color_rsvp_scale_color() +
+    color_rsvp_scale_color(color_levels) +
     color_rsvp_shape_scale(d$participant) +
     ggplot2::scale_x_log10(
       limits = xlim,
@@ -1065,13 +1132,14 @@ plot_color_speed_normalized_geomean <- function(data_list, summary_list = NULL) 
   d <- prepare_color_rsvp_normalized_speed(data_list, summary_list)
   if (nrow(d) == 0) return(NULL)
 
+  d <- color_rsvp_apply_color_factor(d)
+  color_levels <- attr(d, "color_levels")
   d <- d %>%
     dplyr::mutate(
-      text_color = factor(text_color, levels = color_rsvp_color_levels),
-      # Bin by nominal actual transparency so geomean is at each tested level.
+      # Bin by the levels present (1 / 0.22 / 0.05, or 1 / 0.32 / 0.1, or whatever was run).
       actual_transparency = factor(
         actual_transparency,
-        levels = c(1, 0.22, 0.05)
+        levels = sort(unique(actual_transparency[is.finite(actual_transparency)]), decreasing = TRUE)
       )
     ) %>%
     dplyr::filter(!is.na(text_color), !is.na(actual_transparency))
@@ -1124,7 +1192,7 @@ plot_color_speed_normalized_geomean <- function(data_list, summary_list = NULL) 
       color = "black"
     ) +
     color_rsvp_n_annotation(n_part) +
-    color_rsvp_scale_color() +
+    color_rsvp_scale_color(color_levels) +
     ggplot2::scale_x_log10(
       limits = xlim,
       breaks = color_rsvp_log_breaks_1_3(xlim),
@@ -1216,11 +1284,9 @@ plot_color_threshold_residual <- function(data_list, summary_list = NULL) {
   d <- prepare_color_rsvp_residual_threshold(data_list, summary_list)
   if (nrow(d) == 0) return(NULL)
 
-  d <- d %>%
-    dplyr::mutate(
-      text_color = factor(text_color, levels = color_rsvp_color_levels)
-    ) %>%
-    dplyr::filter(!is.na(text_color))
+  d <- color_rsvp_apply_color_factor(d)
+  color_levels <- attr(d, "color_levels")
+  d <- d %>% dplyr::filter(!is.na(text_color))
   if (nrow(d) == 0) return(NULL)
 
   n_part <- color_rsvp_n_participants(d)
@@ -1241,7 +1307,7 @@ plot_color_threshold_residual <- function(data_list, summary_list = NULL) {
     ggplot2::geom_line(color = "gray55", linewidth = 0.4, alpha = 0.8) +
     color_rsvp_geom_points(d, size = 2.8) +
     color_rsvp_n_annotation(n_part) +
-    color_rsvp_scale_color() +
+    color_rsvp_scale_color(color_levels) +
     color_rsvp_shape_scale(d$participant) +
     ggplot2::scale_y_log10(
       limits = ylim,
@@ -1258,7 +1324,7 @@ plot_color_threshold_residual <- function(data_list, summary_list = NULL) {
     color_rsvp_theme()
 
   color_rsvp_tag_panel_size(
-    p, ylim = ylim, n_cat_x = length(color_rsvp_color_levels), n_legend = n_part
+    p, ylim = ylim, n_cat_x = length(color_levels), n_legend = n_part
   )
 }
 
@@ -1267,11 +1333,9 @@ plot_color_speed_normalized_residual <- function(data_list, summary_list = NULL)
   d <- prepare_color_rsvp_residual_speed(data_list, summary_list)
   if (nrow(d) == 0) return(NULL)
 
-  d <- d %>%
-    dplyr::mutate(
-      text_color = factor(text_color, levels = color_rsvp_color_levels)
-    ) %>%
-    dplyr::filter(!is.na(text_color))
+  d <- color_rsvp_apply_color_factor(d)
+  color_levels <- attr(d, "color_levels")
+  d <- d %>% dplyr::filter(!is.na(text_color))
   if (nrow(d) == 0) return(NULL)
 
   n_part <- color_rsvp_n_participants(d)
@@ -1293,7 +1357,7 @@ plot_color_speed_normalized_residual <- function(data_list, summary_list = NULL)
     ggplot2::geom_line(linewidth = 0.35, alpha = 0.75) +
     color_rsvp_geom_points(d, size = 2.6) +
     color_rsvp_n_annotation(n_part) +
-    color_rsvp_scale_color() +
+    color_rsvp_scale_color(color_levels) +
     color_rsvp_shape_scale(d$participant) +
     ggplot2::scale_x_log10(
       limits = xlim,

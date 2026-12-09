@@ -473,16 +473,14 @@ plot_color_rsvp_separability_pred_vs_actual <- function(analysis, model_name) {
   n_part <- analysis$prep$n_participants
   r2 <- if (nrow(met) >= 1) met$r_squared[[1]] else NA_real_
 
-  color_levels <- if (exists("color_rsvp_color_levels", inherits = TRUE)) {
-    color_rsvp_color_levels
+  if (exists("color_rsvp_apply_color_factor", mode = "function")) {
+    d <- color_rsvp_apply_color_factor(d)
+    color_levels <- attr(d, "color_levels")
   } else {
-    c("White", "Black", "Blue", "Red", "Green")
+    color_levels <- c("White", "Black", "Blue", "Red", "Green", "Yellow")
+    d$text_color <- factor(as.character(d$text_color), levels = color_levels)
   }
-  d <- d %>%
-    dplyr::mutate(
-      text_color = factor(as.character(text_color), levels = color_levels)
-    ) %>%
-    dplyr::filter(!is.na(text_color))
+  d <- d %>% dplyr::filter(!is.na(text_color))
   if (nrow(d) == 0) return(NULL)
 
   lims <- color_rsvp_log_limits(d$actual, d$predicted)
@@ -519,7 +517,7 @@ plot_color_rsvp_separability_pred_vs_actual <- function(analysis, model_name) {
       parse = TRUE,
       size = 5
     ) +
-    color_rsvp_scale_color() +
+    color_rsvp_scale_color(color_levels) +
     ggplot2::scale_x_log10(
       limits = lims,
       breaks = color_rsvp_log_breaks_1_3(lims),
