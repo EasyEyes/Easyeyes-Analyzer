@@ -1296,32 +1296,10 @@ plot_color_speed_normalized_geomean <- function(data_list, summary_list = NULL) 
   color_rsvp_tag_panel_size(p, ylim = ylim, xlim = xlim)
 }
 
-# Drop participants who are missing an opacity level that most people finished.
-# A level counts as part of the experiment when at least half the participants have it.
-color_rsvp_drop_unfinished_speed <- function(d) {
-  if (is.null(d) || nrow(d) == 0 || !"person_id" %in% names(d)) return(d)
-  keyed <- d %>%
-    dplyr::mutate(opacity_key = round(actual_transparency, 5))
-  n_participants <- dplyr::n_distinct(keyed$person_id)
-  if (n_participants < 2) return(d)
-  min_people <- ceiling(n_participants / 2)
-  required <- keyed %>%
-    dplyr::distinct(person_id, opacity_key) %>%
-    dplyr::count(opacity_key, name = "n_people") %>%
-    dplyr::filter(.data$n_people >= min_people) %>%
-    dplyr::pull(opacity_key)
-  if (length(required) == 0) return(d)
-  complete_ids <- keyed %>%
-    dplyr::filter(opacity_key %in% required) %>%
-    dplyr::distinct(person_id, opacity_key) %>%
-    dplyr::count(person_id, name = "n_levels") %>%
-    dplyr::filter(n_levels >= length(required)) %>%
-    dplyr::pull(person_id)
-  d %>% dplyr::filter(person_id %in% complete_ids)
-}
-
 # Geometric mean of speed inside 0.5-log-unit bins of transparency / threshold.
-# Bins with fewer than min_n points are omitted.
+# Bins with fewer than min_n points are omitted. Every participant with a
+# speed is included, including people who missed an opacity level, so N
+# matches the unbinned geometric-mean plot.
 color_rsvp_binned_speed_summary <- function(d, bin_width = 0.5, min_n = 3L) {
   d %>%
     dplyr::mutate(
@@ -1344,10 +1322,9 @@ color_rsvp_binned_speed_summary <- function(d, bin_width = 0.5, min_n = 3L) {
 }
 
 # Geometric mean speed in 0.5-log bins of each person's own ratio.
-# Participants missing a common opacity level are left out.
+# Uses every participant who has a speed, same N as the unbinned plot.
 plot_color_speed_normalized_geomean_binned <- function(data_list, summary_list = NULL) {
   d <- prepare_color_rsvp_normalized_speed(data_list, summary_list)
-  d <- color_rsvp_drop_unfinished_speed(d)
   if (nrow(d) == 0) return(NULL)
 
   d <- color_rsvp_apply_color_factor(d)

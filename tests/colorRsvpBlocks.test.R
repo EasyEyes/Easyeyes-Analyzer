@@ -113,15 +113,50 @@ stopifnot(
   fut_spd$text_color == "Orange"
 )
 
-# Unfinished speed runs are missing an opacity level that most people have.
-speed_rows <- tibble(
-  person_id = rep(c("a", "b", "c", "partial"), c(3, 3, 3, 2)),
-  actual_transparency = c(0.1, 0.32, 1, 0.1, 0.32, 1, 0.1, 0.32, 1, 0.32, 1),
-  text_color = "Black",
-  normalized_transparency = 1,
-  wpm = 100
+# Morning and evening archives can use different opacity levels. The binned
+# geometric mean must still count every participant, same N as the unbinned plot.
+source("R/plot/font_comparision_plots.R")
+session_for <- function(prolific, levels) {
+  thr <- quest_row(
+    18, "RSVP threshold fontTransparency  - Yellow", "fontTransparency", log10(0.2)
+  )
+  thr$ProlificParticipantID <- prolific
+  thr$participant <- prolific
+  speeds <- lapply(levels, function(lv) {
+    row <- quest_row(
+      19,
+      paste0("RSVP ", lv, " fontTransparency - Yellow"),
+      "targetDurationSec",
+      log10(60 / 100)
+    )
+    row$ProlificParticipantID <- prolific
+    row$participant <- prolific
+    row$fontTransparency <- lv
+    row
+  })
+  bind_rows(c(list(thr), speeds))
+}
+# Three people at 1 / 0.32 / 0.1, two at 1 / 0.22 / 0.05. Half the group
+# does not share a level set, which used to drop the smaller group.
+mixed <- c(
+  lapply(c("eve1", "eve2", "eve3"), function(id) session_for(id, c(1, 0.32, 0.1))),
+  lapply(c("morn1", "morn2"), function(id) session_for(id, c(1, 0.22, 0.05)))
 )
-kept <- color_rsvp_drop_unfinished_speed(speed_rows)
-stopifnot(setequal(unique(kept$person_id), c("a", "b", "c")))
+n_on_plot <- function(p) {
+  labs <- unlist(lapply(p$layers, function(layer) {
+    if (is.null(layer$data) || !"label" %in% names(layer$data)) return(character())
+    as.character(layer$data$label)
+  }))
+  labs <- labs[grepl("italic\\(N\\)", labs)]
+  as.integer(sub(".*~", "", labs[[1]]))
+}
+unbinned <- plot_color_speed_normalized_geomean(mixed)
+binned <- plot_color_speed_normalized_geomean_binned(mixed)
+stopifnot(
+  !is.null(unbinned),
+  !is.null(binned),
+  n_on_plot(unbinned) == 5L,
+  n_on_plot(binned) == 5L
+)
 
 cat("colorRsvpBlocks: ok\n")
