@@ -605,6 +605,10 @@ register_plots_tab_server <- function(output,
         fname = "color-rsvp-speed-vs-normalized-transparency-geomean"
       ),
       list(
+        plot = color_transparency$speed_normalized_geomean_binned,
+        fname = "color-rsvp-speed-vs-normalized-transparency-geomean-binned"
+      ),
+      list(
         plot = color_transparency$speed_normalized_residual,
         fname = "color-rsvp-speed-vs-normalized-transparency-residual"
       ),

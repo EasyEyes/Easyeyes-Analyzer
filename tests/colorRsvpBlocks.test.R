@@ -113,4 +113,15 @@ stopifnot(
   fut_spd$text_color == "Orange"
 )
 
+# Unfinished speed runs are missing an opacity level that most people have.
+speed_rows <- tibble(
+  person_id = rep(c("a", "b", "c", "partial"), c(3, 3, 3, 2)),
+  actual_transparency = c(0.1, 0.32, 1, 0.1, 0.32, 1, 0.1, 0.32, 1, 0.32, 1),
+  text_color = "Black",
+  normalized_transparency = 1,
+  wpm = 100
+)
+kept <- color_rsvp_drop_unfinished_speed(speed_rows)
+stopifnot(setequal(unique(kept$person_id), c("a", "b", "c")))
+
 cat("colorRsvpBlocks: ok\n")

@@ -1217,6 +1217,121 @@ plot_color_speed_normalized_geomean <- function(data_list, summary_list = NULL) 
   color_rsvp_tag_panel_size(p, ylim = ylim, xlim = xlim)
 }
 
+# Drop participants who are missing an opacity level that most people finished.
+# A level counts as part of the experiment when at least half the participants have it.
+color_rsvp_drop_unfinished_speed <- function(d) {
+  if (is.null(d) || nrow(d) == 0 || !"person_id" %in% names(d)) return(d)
+  keyed <- d %>%
+    dplyr::mutate(opacity_key = round(actual_transparency, 5))
+  n_participants <- dplyr::n_distinct(keyed$person_id)
+  if (n_participants < 2) return(d)
+  min_people <- ceiling(n_participants / 2)
+  required <- keyed %>%
+    dplyr::distinct(person_id, opacity_key) %>%
+    dplyr::count(opacity_key, name = "n_people") %>%
+    dplyr::filter(.data$n_people >= min_people) %>%
+    dplyr::pull(opacity_key)
+  if (length(required) == 0) return(d)
+  complete_ids <- keyed %>%
+    dplyr::filter(opacity_key %in% required) %>%
+    dplyr::distinct(person_id, opacity_key) %>%
+    dplyr::count(person_id, name = "n_levels") %>%
+    dplyr::filter(n_levels >= length(required)) %>%
+    dplyr::pull(person_id)
+  d %>% dplyr::filter(person_id %in% complete_ids)
+}
+
+# Geometric mean of speed inside 0.5-log-unit bins of transparency / threshold.
+# Bins with fewer than min_n points are omitted.
+color_rsvp_binned_speed_summary <- function(d, bin_width = 0.5, min_n = 3L) {
+  d %>%
+    dplyr::mutate(
+      ratio_bin = floor(log10(normalized_transparency) / bin_width) * bin_width
+    ) %>%
+    dplyr::group_by(text_color, ratio_bin) %>%
+    dplyr::summarize(
+      x = exp(mean(log(normalized_transparency), na.rm = TRUE)),
+      y_stats = list(geometric_mean_se(wpm)),
+      n = dplyr::n(),
+      .groups = "drop"
+    ) %>%
+    dplyr::filter(n >= min_n) %>%
+    dplyr::mutate(
+      y = vapply(y_stats, function(s) unname(s["mean"]), numeric(1)),
+      y_se_lower = vapply(y_stats, function(s) unname(s["se_lower"]), numeric(1)),
+      y_se_upper = vapply(y_stats, function(s) unname(s["se_upper"]), numeric(1))
+    ) %>%
+    dplyr::filter(is.finite(x), x > 0, is.finite(y), y > 0)
+}
+
+# Geometric mean speed in 0.5-log bins of each person's own ratio.
+# Participants missing a common opacity level are left out.
+plot_color_speed_normalized_geomean_binned <- function(data_list, summary_list = NULL) {
+  d <- prepare_color_rsvp_normalized_speed(data_list, summary_list)
+  d <- color_rsvp_drop_unfinished_speed(d)
+  if (nrow(d) == 0) return(NULL)
+
+  d <- color_rsvp_apply_color_factor(d)
+  color_levels <- attr(d, "color_levels")
+  d <- d %>% dplyr::filter(!is.na(text_color))
+  if (nrow(d) == 0) return(NULL)
+
+  n_part <- color_rsvp_n_participants(d)
+  summary_df <- color_rsvp_binned_speed_summary(d)
+  if (nrow(summary_df) == 0) return(NULL)
+
+  summary_df <- summary_df %>%
+    dplyr::mutate(
+      y_lo = pmax(y - y_se_lower, 1e-3),
+      y_hi = y + y_se_upper
+    )
+  xlim <- color_rsvp_log_limits(summary_df$x)
+  ylim <- color_rsvp_log_limits(
+    summary_df$y_lo, summary_df$y_hi, summary_df$y
+  )
+
+  p <- ggplot2::ggplot(
+    summary_df,
+    ggplot2::aes(
+      x = x,
+      y = y,
+      color = text_color,
+      group = text_color
+    )
+  ) +
+    ggplot2::geom_line(linewidth = 0.6) +
+    color_rsvp_geom_points(summary_df, size = 3.2) +
+    ggplot2::geom_linerange(
+      ggplot2::aes(ymin = y_lo, ymax = y_hi),
+      linewidth = 0.55,
+      color = "black"
+    ) +
+    color_rsvp_n_annotation(n_part) +
+    color_rsvp_scale_color(color_levels) +
+    ggplot2::scale_x_log10(
+      limits = xlim,
+      breaks = color_rsvp_log_breaks_1_3(xlim),
+      labels = color_rsvp_log_break_labels,
+      expand = c(0, 0)
+    ) +
+    ggplot2::scale_y_log10(
+      limits = ylim,
+      breaks = color_rsvp_log_breaks_1_3(ylim),
+      labels = color_rsvp_log_break_labels,
+      expand = c(0, 0)
+    ) +
+    ggplot2::coord_fixed(ratio = 1, xlim = xlim, ylim = ylim, expand = FALSE) +
+    ggplot2::annotation_logticks(sides = "lb") +
+    ggplot2::labs(
+      subtitle = "Geometric mean RSVP speed vs\ntransparency / threshold, 0.5-log bins",
+      x = "Transparency re threshold",
+      y = "RSVP speed (word/min)"
+    ) +
+    color_rsvp_theme()
+
+  color_rsvp_tag_panel_size(p, ylim = ylim, xlim = xlim)
+}
+
 # Residual threshold = individual / geometric mean (within text color).
 prepare_color_rsvp_residual_threshold <- function(data_list, summary_list = NULL) {
   empty <- tibble::tibble(
@@ -1406,6 +1521,9 @@ plot_color_transparency_plots <- function(data_list, summary_list = NULL) {
       data_list, summary_list
     ),
     speed_normalized_geomean = plot_color_speed_normalized_geomean(
+      data_list, summary_list
+    ),
+    speed_normalized_geomean_binned = plot_color_speed_normalized_geomean_binned(
       data_list, summary_list
     ),
     speed_normalized_residual = plot_color_speed_normalized_residual(
