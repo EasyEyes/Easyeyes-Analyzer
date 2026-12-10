@@ -1379,8 +1379,8 @@ plot_color_speed_normalized_geomean_binned <- function(data_list, summary_list =
     ggplot2::coord_fixed(ratio = 1, xlim = xlim, ylim = ylim, expand = FALSE) +
     ggplot2::annotation_logticks(sides = "lb") +
     ggplot2::labs(
-      subtitle = "Geometric mean RSVP speed vs\ntransparency / threshold, 0.5-log bins",
-      x = "Transparency re threshold",
+      subtitle = "threshold-normalized contrast",
+      x = "threshold-normalized contrast",
       y = "RSVP speed (word/min)"
     ) +
     color_rsvp_theme()
