@@ -628,6 +628,26 @@ register_plots_tab_server <- function(output,
         plot = color_transparency$separability_m4,
         fname = "color-rsvp-separability-pred-vs-actual-M4"
       ),
+      list(
+        plot = color_transparency$speed_today_vs_yesterday,
+        fname = "color-rsvp-speed-today-vs-yesterday"
+      ),
+      list(
+        plot = color_transparency$threshold_today_vs_yesterday,
+        fname = "color-rsvp-threshold-today-vs-yesterday"
+      ),
+      list(
+        plot = color_transparency$unique_hue_xy,
+        fname = "color-rsvp-unique-hue-xy"
+      ),
+      list(
+        plot = color_transparency$unique_hue_table,
+        fname = "color-rsvp-unique-hue-table"
+      ),
+      list(
+        plot = color_transparency$equiluminance_y,
+        fname = "color-rsvp-equiluminance-luminance"
+      ),
       list(plot = aud_plots$scatter, fname = 'auditory-crowding-melody-db-vs-crowding-threshold'),
       list(plot = test_retest_plots$reading, fname = 'retest-test-reading'),
       list(plot = test_retest_plots$pCrowding, fname = 'retest-test-peripheral-crowding'),
@@ -2102,7 +2122,10 @@ register_plots_tab_server <- function(output,
             app_profile_time(app_profiler, plots_profile_image_label("scatter", ii, scatterDiagrams()$fileNames), {
               tryCatch({
                 plot_obj <- scatterDiagrams()$plotList[[ii]]
-                plot_to_save <- if (is_placeholder_plot(plot_obj)) {
+                skip_scatter_theme <- isTRUE(attr(
+                  plot_obj, "plots_skip_scatter_theme", exact = TRUE
+                ))
+                plot_to_save <- if (is_placeholder_plot(plot_obj) || skip_scatter_theme) {
                   plot_obj
                 } else {
                   apply_plt_theme_scatter(plot_obj)
@@ -2110,7 +2133,8 @@ register_plots_tab_server <- function(output,
                 # Color-transparency plots: restore title/axis margins after
                 # plt_theme_scatter replaces those theme elements. Keep the
                 # 3 cm/decade panel-size tags for plots_fit_to_content.
-                if (isTRUE(attr(plot_obj, "color_rsvp_plot", exact = TRUE))) {
+                if (!skip_scatter_theme &&
+                    isTRUE(attr(plot_obj, "color_rsvp_plot", exact = TRUE))) {
                   if (exists("color_rsvp_title_offset_theme", mode = "function")) {
                     plot_to_save <- plot_to_save + color_rsvp_title_offset_theme()
                   }
@@ -2148,6 +2172,7 @@ register_plots_tab_server <- function(output,
                   width_in = scatter_w,
                   height_in = scatter_h,
                   disp_w = max(700, round(700 * (scatter_w / 7))),
+                  use_png_theme = !skip_scatter_theme,
                   limitsize = FALSE
                 )
                 mark_stage_rendered(
@@ -2186,8 +2211,16 @@ register_plots_tab_server <- function(output,
           if (is_placeholder_plot(scatterDiagrams()$plotList[[ii]])) return(invisible(NULL))
 
           plot_obj <- scatterDiagrams()$plotList[[ii]]
-          plot_to_save <- apply_plt_theme_scatter(plot_obj)
-          if (isTRUE(attr(plot_obj, "color_rsvp_plot", exact = TRUE))) {
+          skip_scatter_theme <- isTRUE(attr(
+            plot_obj, "plots_skip_scatter_theme", exact = TRUE
+          ))
+          plot_to_save <- if (skip_scatter_theme) {
+            plot_obj
+          } else {
+            apply_plt_theme_scatter(plot_obj)
+          }
+          if (!skip_scatter_theme &&
+              isTRUE(attr(plot_obj, "color_rsvp_plot", exact = TRUE))) {
             if (exists("color_rsvp_title_offset_theme", mode = "function")) {
               plot_to_save <- plot_to_save + color_rsvp_title_offset_theme()
             }
@@ -2227,6 +2260,7 @@ register_plots_tab_server <- function(output,
             width_in = scatter_w,
             height_in = scatter_h,
             disp_w = max(700, round(700 * (scatter_w / 7))),
+            use_png_theme = !skip_scatter_theme,
             limitsize = FALSE
           )
         }

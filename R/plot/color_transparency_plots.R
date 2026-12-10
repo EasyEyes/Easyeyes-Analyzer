@@ -322,7 +322,11 @@ color_rsvp_session_quest_ends <- function(df, sm = NULL) {
       } else {
         NA_character_
       },
-      block = suppressWarnings(as.integer(block)),
+      block = if ("block" %in% names(.)) {
+        suppressWarnings(as.integer(block))
+      } else {
+        NA_integer_
+      },
       conditionName = as.character(conditionName),
       thresholdParameter = if ("thresholdParameter" %in% names(.)) {
         as.character(thresholdParameter)
@@ -352,7 +356,41 @@ color_rsvp_session_quest_ends <- function(df, sm = NULL) {
     dplyr::filter(!is.na(text_color), !is_practice)
 }
 
-extract_color_rsvp_thresholds <- function(data_list, summary_list = NULL) {
+color_rsvp_experiment_from_df <- function(df) {
+  if (!is.data.frame(df) || !"experiment" %in% names(df)) return(NA_character_)
+  vals <- trimws(as.character(df$experiment))
+  vals <- vals[!is.na(vals) & nzchar(vals)]
+  if (length(vals) == 0) NA_character_ else vals[[1]]
+}
+
+# Day-vs-day scatters compare exactly two uploaded archives. The lower
+# trailing number (ColorRsvp26 before ColorRsvp27) is the x axis. One
+# archive, or three or more, is not a comparison.
+color_rsvp_archive_names <- function(data_list) {
+  if (length(data_list) == 0) return(character())
+  vals <- vapply(data_list, color_rsvp_experiment_from_df, character(1))
+  vals <- unique(vals[!is.na(vals) & nzchar(vals)])
+  vals
+}
+
+color_rsvp_earlier_later <- function(experiments) {
+  experiments <- unique(as.character(experiments))
+  experiments <- experiments[!is.na(experiments) & nzchar(experiments)]
+  if (length(experiments) != 2L) return(NULL)
+  nums <- suppressWarnings(as.numeric(sub("^.*?([0-9]+)$", "\\1", experiments)))
+  experiments <- if (all(is.finite(nums))) {
+    experiments[order(nums, experiments)]
+  } else {
+    sort(experiments)
+  }
+  list(earlier = experiments[[1]], later = experiments[[2]])
+}
+
+color_rsvp_archive_pair_label <- function(earlier, later) {
+  paste(earlier, "vs", later)
+}
+
+extract_color_rsvp_thresholds <- function(data_list, summary_list = NULL, by_experiment = FALSE) {
   empty <- tibble::tibble(
     participant = character(),
     prolific_id = character(),
@@ -364,7 +402,7 @@ extract_color_rsvp_thresholds <- function(data_list, summary_list = NULL) {
   )
   if (length(data_list) == 0) return(empty)
 
-  purrr::map_dfr(seq_along(data_list), function(i) {
+  mapped <- purrr::map_dfr(seq_along(data_list), function(i) {
     df <- data_list[[i]]
     sm <- if (!is.null(summary_list) && length(summary_list) >= i) {
       summary_list[[i]]
@@ -410,23 +448,25 @@ extract_color_rsvp_thresholds <- function(data_list, summary_list = NULL) {
         block = dplyr::first(block),
         conditionName = dplyr::first(conditionName),
         .groups = "drop"
-      )
-  }) %>%
-    {
-      if (nrow(.) == 0) {
-        empty
-      } else {
-        color_rsvp_geomean_across_sessions(
-          .,
-          value_col = "threshold_transparency",
-          group_cols = "text_color",
-          extra_keep = c("block", "conditionName")
-        )
-      }
-    }
+      ) %>%
+      dplyr::mutate(experiment = color_rsvp_experiment_from_df(df))
+  })
+  if (nrow(mapped) == 0) return(empty)
+  group_cols <- "text_color"
+  if (isTRUE(by_experiment)) {
+    group_cols <- c(group_cols, "experiment")
+  } else {
+    mapped$experiment <- NULL
+  }
+  color_rsvp_geomean_across_sessions(
+    mapped,
+    value_col = "threshold_transparency",
+    group_cols = group_cols,
+    extra_keep = c("block", "conditionName")
+  )
 }
 
-extract_color_rsvp_speeds <- function(data_list, summary_list = NULL) {
+extract_color_rsvp_speeds <- function(data_list, summary_list = NULL, by_experiment = FALSE) {
   empty <- tibble::tibble(
     participant = character(),
     prolific_id = character(),
@@ -439,7 +479,7 @@ extract_color_rsvp_speeds <- function(data_list, summary_list = NULL) {
   )
   if (length(data_list) == 0) return(empty)
 
-  purrr::map_dfr(seq_along(data_list), function(i) {
+  mapped <- purrr::map_dfr(seq_along(data_list), function(i) {
     df <- data_list[[i]]
     sm <- if (!is.null(summary_list) && length(summary_list) >= i) {
       summary_list[[i]]
@@ -482,20 +522,22 @@ extract_color_rsvp_speeds <- function(data_list, summary_list = NULL) {
         block = dplyr::first(block),
         conditionName = dplyr::first(conditionName),
         .groups = "drop"
-      )
-  }) %>%
-    {
-      if (nrow(.) == 0) {
-        empty
-      } else {
-        color_rsvp_geomean_across_sessions(
-          .,
-          value_col = "wpm",
-          group_cols = c("text_color", "actual_transparency"),
-          extra_keep = c("block", "conditionName")
-        )
-      }
-    }
+      ) %>%
+      dplyr::mutate(experiment = color_rsvp_experiment_from_df(df))
+  })
+  if (nrow(mapped) == 0) return(empty)
+  group_cols <- c("text_color", "actual_transparency")
+  if (isTRUE(by_experiment)) {
+    group_cols <- c(group_cols, "experiment")
+  } else {
+    mapped$experiment <- NULL
+  }
+  color_rsvp_geomean_across_sessions(
+    mapped,
+    value_col = "wpm",
+    group_cols = group_cols,
+    extra_keep = c("block", "conditionName")
+  )
 }
 
 prepare_color_rsvp_normalized_speed <- function(data_list, summary_list = NULL) {
@@ -608,7 +650,7 @@ color_rsvp_geom_points <- function(d, size = 2.8) {
   layers
 }
 
-color_rsvp_shape_scale <- function(participants) {
+color_rsvp_shape_scale <- function(participants, point_size = color_rsvp_legend_point_size) {
   participants <- sort(unique(as.character(participants)))
   participants <- participants[!is.na(participants) & nzchar(participants)]
   n <- length(participants)
@@ -621,7 +663,7 @@ color_rsvp_shape_scale <- function(participants) {
     guide = ggplot2::guide_legend(
       ncol = color_rsvp_participant_legend_ncol(n),
       override.aes = list(
-        size = color_rsvp_legend_point_size,
+        size = point_size,
         colour = "black",
         alpha = 1
       )
@@ -741,11 +783,17 @@ color_rsvp_fit_panel_to_3cm <- function(plot, dpi = 200) {
   if (length(panel_rows) < 1) {
     return(NULL)
   }
-  # Single-panel plots (all color-RSVP figures).
-  pr <- g$layout[panel_rows[1], , drop = FALSE]
-  panel_col <- as.integer(pr$l)
-  g$widths[[panel_col]] <- grid::unit(panel_w, "in")
-  g$heights[[pr$t]] <- grid::unit(panel_h, "in")
+  # Size every panel. Faceted comparisons have one panel per archive.
+  prs <- g$layout[panel_rows, , drop = FALSE]
+  panel_cols <- unique(as.integer(prs$l))
+  panel_tops <- unique(as.integer(prs$t))
+  for (col in panel_cols) {
+    g$widths[[col]] <- grid::unit(panel_w, "in")
+  }
+  for (top in panel_tops) {
+    g$heights[[top]] <- grid::unit(panel_h, "in")
+  }
+  panel_col <- max(panel_cols)
 
   guide_top <- which(g$layout$name == "guide-box-top")
   guide_w <- 0
@@ -867,6 +915,36 @@ color_rsvp_tag_panel_size <- function(p,
   color_rsvp_tag_plot(p)
 }
 
+# Same on-screen type size as the log Color RSVP plots, for linear panels
+# (unique hue, equiluminance, the hue table).
+color_rsvp_tag_linear_panel <- function(p, panel_w, panel_h, n_legend = 0) {
+  panel_w <- max(as.numeric(panel_w)[1], 3)
+  panel_h <- max(as.numeric(panel_h)[1], 2.5)
+  n_legend <- max(0L, as.integer(n_legend)[1])
+  legend_ncol <- color_rsvp_participant_legend_ncol(n_legend)
+  legend_h <- if (n_legend > 0) {
+    n_rows <- ceiling(n_legend / legend_ncol)
+    1.1 + n_rows * color_rsvp_legend_row_height_in
+  } else {
+    0.55
+  }
+  legend_w <- if (n_legend > 0) {
+    legend_ncol * color_rsvp_legend_col_width_in + 0.8
+  } else {
+    0
+  }
+  attr(p, "color_rsvp_panel_w_in") <- panel_w
+  attr(p, "color_rsvp_panel_h_in") <- panel_h
+  attr(p, "color_rsvp_min_width_in") <- max(panel_w + 1.2, legend_w, 7)
+  attr(p, "plots_fit_to_content") <- color_rsvp_fit_panel_to_3cm
+  attr(p, "plots_display_width_in") <- max(panel_w + 1.2, 7, legend_w)
+  attr(p, "plots_display_height_in") <- panel_h + 1.8 + legend_h
+  # Two side-by-side panels shrink in the scatter cell. Keep the scatter-tab
+  # text size instead of the smaller 3 cm/decade size.
+  attr(p, "color_rsvp_large_text") <- TRUE
+  color_rsvp_tag_plot(p)
+}
+
 # Re-attach sizing attrs after ggplot "+" drops them.
 color_rsvp_restore_size_attrs <- function(from, to) {
   if (is.null(to) || is.null(from)) return(to)
@@ -877,7 +955,8 @@ color_rsvp_restore_size_attrs <- function(from, to) {
     "color_rsvp_min_width_in",
     "plots_fit_to_content",
     "plots_display_width_in",
-    "plots_display_height_in"
+    "plots_display_height_in",
+    "color_rsvp_large_text"
   )) {
     v <- attr(from, nm, exact = TRUE)
     if (!is.null(v)) attr(to, nm) <- v
@@ -1500,6 +1579,511 @@ plot_color_speed_normalized_residual <- function(data_list, summary_list = NULL)
   )
 }
 
+# sRGB (0–1) to CIE xyY. The scalar form below is the professor's function.
+# It linearizes sRGB, applies the sRGB/D65 XYZ matrix, then
+# x = X/(X+Y+Z), y = Y/(X+Y+Z), and Y is relative luminance (black 0, white 1).
+# Full sRGB blue, srgb_to_xyY(0, 0, 1), is about (x = 0.150, y = 0.060, Y = 0.0722).
+srgb_to_xyY <- function(r, g, b) {
+  linear <- function(v) {
+    ifelse(v <= 0.04045, v / 12.92, ((v + 0.055) / 1.055)^2.4)
+  }
+  R <- linear(r)
+  G <- linear(g)
+  B <- linear(b)
+  X <- 0.412391 * R + 0.357584 * G + 0.180481 * B
+  Y <- 0.212639 * R + 0.715169 * G + 0.072192 * B
+  Z <- 0.019331 * R + 0.119195 * G + 0.950532 * B
+  total <- X + Y + Z
+  x <- ifelse(total == 0, NA_real_, X / total)
+  y <- ifelse(total == 0, NA_real_, Y / total)
+  Y <- ifelse(total == 0, 0, Y)
+  list(x = x, y = y, Y = Y)
+}
+
+color_rsvp_last_nonempty <- function(x) {
+  x <- trimws(as.character(x))
+  x <- x[!is.na(x) & nzchar(x)]
+  if (length(x) == 0) NA_character_ else x[[length(x)]]
+}
+
+color_rsvp_rgba_channels <- function(rgba) {
+  rgba <- as.character(rgba)
+  n <- length(rgba)
+  r <- g <- b <- rep(NA_real_, n)
+  ok <- !is.na(rgba) & nzchar(trimws(rgba)) & grepl("[0-9]", rgba)
+  if (!any(ok)) return(list(r = r, g = g, b = b))
+  parts <- strsplit(gsub("[[:space:]]+", "", rgba[ok]), ",", fixed = TRUE)
+  parsed <- lapply(parts, function(p) {
+    v <- suppressWarnings(as.numeric(p))
+    if (length(v) < 3 || any(!is.finite(v[1:3]))) {
+      return(c(NA_real_, NA_real_, NA_real_))
+    }
+    v[1:3]
+  })
+  mat <- do.call(rbind, parsed)
+  r[ok] <- mat[, 1]
+  g[ok] <- mat[, 2]
+  b[ok] <- mat[, 3]
+  list(r = r, g = g, b = b)
+}
+
+color_rsvp_first_participant <- function(df) {
+  if (!is.data.frame(df) || !"participant" %in% names(df)) return(NA_character_)
+  vals <- trimws(as.character(df$participant))
+  vals <- vals[!is.na(vals) & nzchar(vals)]
+  if (length(vals) == 0) NA_character_ else vals[[1]]
+}
+
+# Saved sRGB from the opening blocks.
+# Unique hue: last adjustToUniqueHueMeanColorRGBA on "Set unique …"
+#   (trial color is the fallback).
+# Equiluminance: last adjustToEquiluminanceTestColorRGBA on
+#   "Adjust unique … to equiluminance".
+color_rsvp_saved_color_settings <- function(data_list, which = c("hue", "equiluminance")) {
+  which <- match.arg(which)
+  empty <- tibble::tibble(
+    participant = character(),
+    person_id = character(),
+    prolific_id = character(),
+    experiment = character(),
+    text_color = character(),
+    r = numeric(),
+    g = numeric(),
+    b = numeric(),
+    x = numeric(),
+    y = numeric(),
+    Y = numeric()
+  )
+  if (length(data_list) == 0) return(empty)
+
+  rows <- purrr::map_dfr(data_list, function(df) {
+    if (!is.data.frame(df) || !"conditionName" %in% names(df)) return(NULL)
+    cond <- as.character(df$conditionName)
+    if (which == "hue") {
+      hit <- grepl("set unique", cond, ignore.case = TRUE)
+      mean_col <- "adjustToUniqueHueMeanColorRGBA"
+      trial_col <- "adjustToUniqueHueColorRGBA"
+      name_col <- "adjustToUniqueHueColorName"
+    } else {
+      hit <- grepl("equilumin", cond, ignore.case = TRUE)
+      mean_col <- "adjustToEquiluminanceTestColorRGBA"
+      trial_col <- NULL
+      name_col <- "adjustToEquiluminanceColorName"
+    }
+    if (!any(hit) || !mean_col %in% names(df)) return(NULL)
+    sub <- df[hit, , drop = FALSE]
+    mean_sym <- rlang::sym(mean_col)
+    if (name_col %in% names(sub)) {
+      name_sym <- rlang::sym(name_col)
+      picked <- sub %>%
+        dplyr::group_by(conditionName) %>%
+        dplyr::summarize(
+          rgba = color_rsvp_last_nonempty(!!mean_sym),
+          raw_name = color_rsvp_last_nonempty(!!name_sym),
+          .groups = "drop"
+        )
+    } else {
+      picked <- sub %>%
+        dplyr::group_by(conditionName) %>%
+        dplyr::summarize(
+          rgba = color_rsvp_last_nonempty(!!mean_sym),
+          raw_name = NA_character_,
+          .groups = "drop"
+        )
+    }
+    if (!is.null(trial_col) && trial_col %in% names(sub)) {
+      trial_sym <- rlang::sym(trial_col)
+      trial <- sub %>%
+        dplyr::group_by(conditionName) %>%
+        dplyr::summarize(
+          trial_rgba = color_rsvp_last_nonempty(!!trial_sym),
+          .groups = "drop"
+        )
+      picked <- picked %>%
+        dplyr::left_join(trial, by = "conditionName") %>%
+        dplyr::mutate(rgba = dplyr::coalesce(dplyr::na_if(rgba, ""), trial_rgba))
+    }
+    picked %>%
+      dplyr::mutate(
+        text_color = color_rsvp_color_from_fields(raw_name, rgba, conditionName),
+        experiment = color_rsvp_experiment_from_df(df),
+        prolific_id = color_rsvp_prolific_id_from_df(df, NULL),
+        participant = color_rsvp_first_participant(df)
+      )
+  })
+  if (nrow(rows) == 0) return(empty)
+
+  ch <- color_rsvp_rgba_channels(rows$rgba)
+  xy <- srgb_to_xyY(ch$r, ch$g, ch$b)
+  rows %>%
+    dplyr::mutate(
+      r = ch$r,
+      g = ch$g,
+      b = ch$b,
+      x = xy$x,
+      y = xy$y,
+      Y = xy$Y
+    ) %>%
+    dplyr::filter(text_color %in% c("Red", "Green", "Blue", "Yellow")) %>%
+    dplyr::filter(is.finite(x), is.finite(y), is.finite(Y)) %>%
+    color_rsvp_tag_persons()
+}
+
+# Levels recorded for a color on both of the two compared days.
+# ColorRsvp27 adds white at 0.032, 0.02, and 0.01; those are not on
+# ColorRsvp26, so they stay out of the reading-speed mean.
+color_rsvp_shared_speed_levels <- function(spd, earlier, later) {
+  spd <- spd %>%
+    dplyr::filter(experiment %in% c(earlier, later)) %>%
+    dplyr::mutate(level = round(actual_transparency, 5))
+  both <- spd %>%
+    dplyr::distinct(text_color, level, experiment) %>%
+    dplyr::count(text_color, level, name = "n_days") %>%
+    dplyr::filter(n_days >= 2)
+  spd %>% dplyr::semi_join(both, by = c("text_color", "level"))
+}
+
+color_rsvp_day_speed_pairs <- function(data_list, summary_list = NULL) {
+  spd <- extract_color_rsvp_speeds(data_list, summary_list, by_experiment = TRUE)
+  if (nrow(spd) == 0 || !"experiment" %in% names(spd)) return(spd[0, ])
+  days <- color_rsvp_earlier_later(color_rsvp_archive_names(data_list))
+  if (is.null(days)) return(spd[0, ])
+  shared <- color_rsvp_shared_speed_levels(spd, days$earlier, days$later)
+  if (nrow(shared) == 0) return(shared)
+  means <- shared %>%
+    dplyr::group_by(person_id, prolific_id, participant, text_color, experiment) %>%
+    dplyr::summarize(
+      wpm = exp(mean(log(wpm), na.rm = TRUE)),
+      .groups = "drop"
+    )
+  earlier <- means %>%
+    dplyr::filter(experiment == days$earlier) %>%
+    dplyr::select(person_id, prolific_id, participant, text_color, earlier_wpm = wpm)
+  later <- means %>%
+    dplyr::filter(experiment == days$later) %>%
+    dplyr::select(person_id, text_color, later_wpm = wpm)
+  earlier %>%
+    dplyr::inner_join(later, by = c("person_id", "text_color")) %>%
+    dplyr::mutate(
+      earlier_experiment = days$earlier,
+      later_experiment = days$later
+    )
+}
+
+color_rsvp_day_threshold_pairs <- function(data_list, summary_list = NULL) {
+  thr <- extract_color_rsvp_thresholds(data_list, summary_list, by_experiment = TRUE)
+  if (nrow(thr) == 0 || !"experiment" %in% names(thr)) return(thr[0, ])
+  days <- color_rsvp_earlier_later(color_rsvp_archive_names(data_list))
+  if (is.null(days)) return(thr[0, ])
+  earlier <- thr %>%
+    dplyr::filter(experiment == days$earlier) %>%
+    dplyr::select(
+      person_id, prolific_id, participant, text_color,
+      earlier_threshold = threshold_transparency
+    )
+  later <- thr %>%
+    dplyr::filter(experiment == days$later) %>%
+    dplyr::select(person_id, text_color, later_threshold = threshold_transparency)
+  earlier %>%
+    dplyr::inner_join(later, by = c("person_id", "text_color")) %>%
+    dplyr::mutate(
+      earlier_experiment = days$earlier,
+      later_experiment = days$later
+    )
+}
+
+color_rsvp_day_scatter <- function(d, x, y, xlab, ylab, subtitle) {
+  d <- color_rsvp_apply_color_factor(d)
+  color_levels <- attr(d, "color_levels")
+  d <- d %>% dplyr::filter(!is.na(text_color))
+  if (nrow(d) == 0) return(NULL)
+  x_sym <- rlang::sym(x)
+  y_sym <- rlang::sym(y)
+  vals <- c(dplyr::pull(d, !!x_sym), dplyr::pull(d, !!y_sym))
+  vals <- vals[is.finite(vals) & vals > 0]
+  if (length(vals) < 2) return(NULL)
+  log_span <- diff(range(log10(vals)))
+  if (!is.finite(log_span) || log_span == 0) log_span <- 0.2
+  lim <- 10^(range(log10(vals)) + c(-0.08, 0.08) * log_span)
+  n_part <- color_rsvp_n_participants(d)
+  p <- ggplot2::ggplot(
+    d,
+    ggplot2::aes(
+      x = !!x_sym,
+      y = !!y_sym,
+      color = text_color,
+      shape = participant
+    )
+  ) +
+    ggplot2::geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "gray50") +
+    color_rsvp_geom_points(d, size = 2.6) +
+    color_rsvp_n_annotation(n_part) +
+    color_rsvp_scale_color(color_levels) +
+    color_rsvp_shape_scale(d$participant) +
+    ggplot2::scale_x_log10(
+      limits = lim,
+      breaks = color_rsvp_log_breaks_1_3(lim),
+      labels = color_rsvp_log_break_labels,
+      expand = c(0, 0)
+    ) +
+    ggplot2::scale_y_log10(
+      limits = lim,
+      breaks = color_rsvp_log_breaks_1_3(lim),
+      labels = color_rsvp_log_break_labels,
+      expand = c(0, 0)
+    ) +
+    ggplot2::coord_fixed(ratio = 1, xlim = lim, ylim = lim, expand = FALSE) +
+    ggplot2::annotation_logticks(sides = "lb") +
+    ggplot2::labs(subtitle = subtitle, x = xlab, y = ylab) +
+    color_rsvp_theme()
+  p <- color_rsvp_tag_panel_size(p, ylim = lim, xlim = lim, n_legend = n_part)
+  # Keep the panel wide enough for "ColorRsvp26 vs ColorRsvp27" and the axis titles.
+  attr(p, "color_rsvp_panel_w_in") <- max(
+    attr(p, "color_rsvp_panel_w_in", exact = TRUE),
+    5.5
+  )
+  attr(p, "color_rsvp_min_width_in") <- max(
+    attr(p, "color_rsvp_min_width_in", exact = TRUE),
+    8
+  )
+  p
+}
+
+# Professor:
+# "Please create a new scatter diagram of today’s mean reading speed vs.
+# yesterday’s, with colored points, where color indicates text color.
+# I think black should be the same both days, since it doesn’t depend on
+# unique hue."
+# Context: yesterday is ColorRsvp26 and today is ColorRsvp27. The plot is
+# added only when both archives are uploaded. Each point is one
+# person and one text color. The value is the geometric mean of reading
+# speed at transparency levels present on both days. ColorRsvp27’s extra
+# white blocks (0.032, 0.02, 0.01) are excluded. The dashed line is equality.
+# Black is the control, because it does not use the unique-hue setting.
+plot_color_rsvp_speed_today_vs_yesterday <- function(data_list, summary_list = NULL) {
+  d <- color_rsvp_day_speed_pairs(data_list, summary_list)
+  if (nrow(d) == 0) return(NULL)
+  earlier <- d$earlier_experiment[[1]]
+  later <- d$later_experiment[[1]]
+  color_rsvp_day_scatter(
+    d,
+    x = "earlier_wpm",
+    y = "later_wpm",
+    xlab = paste0(earlier, " reading speed (word/min)"),
+    ylab = paste0(later, " reading speed (word/min)"),
+    subtitle = paste0(
+      "Mean reading speed\n",
+      color_rsvp_archive_pair_label(earlier, later)
+    )
+  )
+}
+
+# Professor:
+# "Also today’s threshold opacity vs yesterday’s.
+# I think black should be the same both days, since it doesn’t depend on
+# unique hue."
+# Context: same ColorRsvp26 vs ColorRsvp27 pair as the speed scatter. The
+# plot is omitted unless both archives are uploaded. Threshold opacity is
+# 10^questMean on the fontTransparency staircase. One point per person per
+# text color. The dashed line is equality. Black does not depend on the
+# unique-hue setting, so it should agree across days if the sessions match.
+plot_color_rsvp_threshold_today_vs_yesterday <- function(data_list, summary_list = NULL) {
+  d <- color_rsvp_day_threshold_pairs(data_list, summary_list)
+  if (nrow(d) == 0) return(NULL)
+  earlier <- d$earlier_experiment[[1]]
+  later <- d$later_experiment[[1]]
+  color_rsvp_day_scatter(
+    d,
+    x = "earlier_threshold",
+    y = "later_threshold",
+    xlab = paste0(earlier, " threshold opacity"),
+    ylab = paste0(later, " threshold opacity"),
+    subtitle = paste0(
+      "Threshold opacity\n",
+      color_rsvp_archive_pair_label(earlier, later)
+    )
+  )
+}
+
+# Red, Green, Blue, Yellow, the order requested for these figures.
+color_rsvp_hue_factor <- function(d) {
+  levs <- intersect(c("Red", "Green", "Blue", "Yellow"), unique(as.character(d$text_color)))
+  d$text_color <- factor(as.character(d$text_color), levels = levs)
+  attr(d, "color_levels") <- levs
+  d
+}
+
+color_rsvp_facet_experiment <- function(experiments) {
+  n <- length(unique(as.character(experiments[!is.na(experiments) & nzchar(as.character(experiments))])))
+  if (n < 2) return(NULL)
+  ggplot2::facet_wrap(~ experiment)
+}
+
+# Professor:
+# "Visualize the unique hues. EasyEyes saves the unique hue setting as an
+# sRGB triplet. Using the R code above, let’s convert that to x,y hue and
+# plot the unique hue settings in an x vs. y plot, four per participant."
+# Context: each person sets red, green, blue, and yellow at the start
+# ("Set unique …"). The saved color is adjustToUniqueHueMeanColorRGBA,
+# converted with srgb_to_xyY. Point color is that hue. Point shape is the
+# person. Each experiment is its own panel, so a day has four points per
+# person. A hue far from the cluster is a candidate for the odd reading-speed
+# means.
+plot_color_rsvp_unique_hue_xy <- function(data_list, summary_list = NULL) {
+  d <- color_rsvp_saved_color_settings(data_list, "hue")
+  if (nrow(d) == 0) return(NULL)
+  d <- color_rsvp_hue_factor(d)
+  color_levels <- attr(d, "color_levels")
+  d <- d %>% dplyr::filter(!is.na(text_color))
+  if (nrow(d) == 0) return(NULL)
+  n_part <- color_rsvp_n_participants(d)
+  p <- ggplot2::ggplot(
+    d,
+    ggplot2::aes(x = x, y = y, color = text_color, shape = participant)
+  ) +
+    color_rsvp_geom_points(d, size = 3.2) +
+    color_rsvp_n_annotation(n_part) +
+    color_rsvp_scale_color(color_levels) +
+    color_rsvp_shape_scale(d$participant, point_size = 3.5) +
+    ggplot2::labs(
+      subtitle = "Unique hue chromaticity",
+      x = "CIE x",
+      y = "CIE y"
+    ) +
+    color_rsvp_theme() +
+    ggplot2::theme(strip.text = ggplot2::element_text(size = 14))
+  facet <- color_rsvp_facet_experiment(d$experiment)
+  if (!is.null(facet)) p <- p + facet
+  color_rsvp_tag_linear_panel(p, panel_w = 5.6, panel_h = 5.2, n_legend = n_part)
+}
+
+# Professor:
+# "Also produce a table with each x,y and participant’s prolific id, so I
+# can check whether anomalous unique hues later lead to anomalous reading
+# speed."
+# Context: one row per person, hue, and experiment. x and y come from the
+# same srgb_to_xyY conversion as the chromaticity plot. Prolific ID is the
+# full id, so a point far from the cluster can be matched to reading speed.
+plot_color_rsvp_unique_hue_table <- function(data_list, summary_list = NULL) {
+  d <- color_rsvp_saved_color_settings(data_list, "hue")
+  if (nrow(d) == 0) return(NULL)
+  d <- d %>%
+    dplyr::transmute(
+      prolific_id = dplyr::if_else(
+        !is.na(prolific_id) & nzchar(prolific_id),
+        prolific_id,
+        person_id
+      ),
+      experiment = dplyr::if_else(is.na(experiment) | !nzchar(experiment), "session", experiment),
+      color = as.character(text_color),
+      x = sprintf("%.3f", x),
+      y = sprintf("%.3f", y)
+    ) %>%
+    dplyr::mutate(color = factor(color, levels = c("Red", "Green", "Blue", "Yellow"))) %>%
+    dplyr::arrange(color, prolific_id, experiment)
+  header <- tibble::tibble(
+    prolific_id = "Prolific ID",
+    experiment = "Experiment",
+    color = "Color",
+    x = "x",
+    y = "y",
+    row = 0,
+    face = "bold"
+  )
+  body <- d %>% dplyr::mutate(row = dplyr::row_number(), face = "plain", color = as.character(color))
+  shown <- dplyr::bind_rows(header, body)
+  # A text table, not a scatter. The scatter theme adds axes and shrinks
+  # these rows, so this figure is rendered with theme_void only.
+  p <- ggplot2::ggplot(shown, ggplot2::aes(y = row)) +
+    ggplot2::geom_text(
+      ggplot2::aes(x = 0, label = prolific_id, fontface = face),
+      hjust = 0, size = 9.2, lineheight = 0.85
+    ) +
+    ggplot2::geom_text(
+      ggplot2::aes(x = 4.9, label = experiment, fontface = face),
+      hjust = 0, size = 9.2, lineheight = 0.85
+    ) +
+    ggplot2::geom_text(
+      ggplot2::aes(x = 7.2, label = color, fontface = face),
+      hjust = 0, size = 9.2, lineheight = 0.85
+    ) +
+    ggplot2::geom_text(
+      ggplot2::aes(x = 8.5, label = x, fontface = face),
+      hjust = 0, size = 9.2, lineheight = 0.85
+    ) +
+    ggplot2::geom_text(
+      ggplot2::aes(x = 9.6, label = y, fontface = face),
+      hjust = 0, size = 9.2, lineheight = 0.85
+    ) +
+    ggplot2::scale_y_reverse(expand = ggplot2::expansion(add = 0.22)) +
+    ggplot2::scale_x_continuous(limits = c(0, 10.6), expand = c(0, 0)) +
+    ggplot2::labs(subtitle = "Unique hue chromaticity (CIE x, y)") +
+    ggplot2::theme_void(base_size = 14) +
+    ggplot2::theme(
+      plot.subtitle = ggplot2::element_text(size = 36, hjust = 0, margin = ggplot2::margin(0, 0, 4, 0)),
+      plot.background = ggplot2::element_rect(fill = "white", colour = NA),
+      panel.background = ggplot2::element_rect(fill = "white", colour = NA),
+      plot.margin = ggplot2::margin(6, 8, 4, 8)
+    )
+  attr(p, "hue_table") <- d
+  attr(p, "plots_skip_scatter_theme") <- TRUE
+  attr(p, "plots_display_width_in") <- 11
+  attr(p, "plots_display_height_in") <- max(2.4, 0.40 * nrow(shown) + 0.55)
+  p
+}
+
+# Professor:
+# "Visualize the equiluminance settings. Similar to above, EasyEyes saves
+# the equiluminant setting as an sRGB triplet. Using the formulas above,
+# let’s convert that to a luminance value Y (0 to 1). Plot one dot per
+# participant. Vertical scale is Luminance Y. Horizontal scale is color
+# name: Red, Green, Blue, Yellow."
+# Context: the saved color is the last adjustToEquiluminanceTestColorRGBA
+# on "Adjust unique … to equiluminance". Y is relative luminance from
+# srgb_to_xyY (0 black, 1 white). One dot per person at each color. A second
+# day is a separate panel. Dots are spread on the color so people do not
+# stack. A person far from the others is a candidate luminance-match outlier.
+plot_color_rsvp_equiluminance_y <- function(data_list, summary_list = NULL) {
+  d <- color_rsvp_saved_color_settings(data_list, "equiluminance")
+  if (nrow(d) == 0) return(NULL)
+  d <- color_rsvp_hue_factor(d)
+  color_levels <- attr(d, "color_levels")
+  d <- d %>% dplyr::filter(!is.na(text_color))
+  if (nrow(d) == 0) return(NULL)
+  d <- d %>%
+    dplyr::group_by(experiment, text_color) %>%
+    dplyr::mutate(
+      x_pos = as.numeric(text_color) +
+        (dplyr::row_number() - (dplyr::n() + 1) / 2) * (0.72 / pmax(dplyr::n(), 1))
+    ) %>%
+    dplyr::ungroup()
+  n_part <- color_rsvp_n_participants(d)
+  p <- ggplot2::ggplot(
+    d,
+    ggplot2::aes(x = x_pos, y = Y, color = text_color, shape = participant)
+  ) +
+    color_rsvp_geom_points(d, size = 3.2) +
+    color_rsvp_n_annotation(n_part) +
+    color_rsvp_scale_color(color_levels) +
+    color_rsvp_shape_scale(d$participant, point_size = 3.5) +
+    ggplot2::scale_x_continuous(
+      breaks = seq_along(color_levels),
+      labels = color_levels,
+      limits = c(0.4, length(color_levels) + 0.6)
+    ) +
+    ggplot2::scale_y_continuous(limits = c(0, 1), expand = ggplot2::expansion(mult = c(0, 0.04))) +
+    ggplot2::labs(
+      subtitle = "Equiluminance setting, luminance Y",
+      x = "Color",
+      y = "Luminance Y"
+    ) +
+    color_rsvp_theme() +
+    ggplot2::theme(strip.text = ggplot2::element_text(size = 14))
+  facet <- color_rsvp_facet_experiment(d$experiment)
+  if (!is.null(facet)) p <- p + facet
+  color_rsvp_tag_linear_panel(p, panel_w = 6.2, panel_h = 4.8, n_legend = n_part)
+}
+
 plot_color_transparency_plots <- function(data_list, summary_list = NULL) {
   sep_analysis <- if (exists("analyze_color_rsvp_separability", mode = "function")) {
     analyze_color_rsvp_separability(data_list, summary_list)
@@ -1533,6 +2117,15 @@ plot_color_transparency_plots <- function(data_list, summary_list = NULL) {
     separability_m2 = sep_plots$M2,
     separability_m3 = sep_plots$M3,
     separability_m4 = sep_plots$M4,
-    separability_analysis = sep_analysis
+    separability_analysis = sep_analysis,
+    speed_today_vs_yesterday = plot_color_rsvp_speed_today_vs_yesterday(
+      data_list, summary_list
+    ),
+    threshold_today_vs_yesterday = plot_color_rsvp_threshold_today_vs_yesterday(
+      data_list, summary_list
+    ),
+    unique_hue_xy = plot_color_rsvp_unique_hue_xy(data_list, summary_list),
+    unique_hue_table = plot_color_rsvp_unique_hue_table(data_list, summary_list),
+    equiluminance_y = plot_color_rsvp_equiluminance_y(data_list, summary_list)
   )
 }

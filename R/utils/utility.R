@@ -765,6 +765,7 @@ apply_direct_png_theme <- function(plot,
   if (length(text_scale) != 1L || is.na(text_scale) || text_scale <= 0) text_scale <- 1
   # Captured before ggplot "+" drops plot attributes.
   is_color_rsvp <- isTRUE(attr(plot, "color_rsvp_plot", exact = TRUE))
+  color_rsvp_large_text <- isTRUE(attr(plot, "color_rsvp_large_text", exact = TRUE))
   color_rsvp_size_from <- if (is_color_rsvp) plot else NULL
   read_axis_scale_attr <- function(plot, name) {
     raw <- attr(plot, name, exact = TRUE)
@@ -1057,6 +1058,14 @@ apply_direct_png_theme <- function(plot,
       strip.text = ggplot2::element_text(size = sizes$strip, lineheight = lineheight_multiplier),
       plot.caption = ggplot2::element_text(size = sizes$caption, lineheight = lineheight_multiplier)
     )
+  if (color_rsvp_large_text) {
+    png_plot <- png_plot + ggplot2::theme(
+      legend.key.size = grid::unit(6, "mm"),
+      legend.key.height = grid::unit(8, "mm"),
+      legend.key.width = grid::unit(8, "mm"),
+      legend.spacing.y = grid::unit(4, "pt")
+    )
+  }
 
   for (layer_idx in seq_along(png_plot$layers)) {
     geom <- png_plot$layers[[layer_idx]]$geom
@@ -1122,7 +1131,9 @@ apply_direct_png_theme <- function(plot,
   # Color-RSVP panels are absolute 3 cm/decade. The default Plots PNG theme
   # (subtitle ~36, legend ~20, GeomText ×2) is calibrated for larger canvases
   # and makes fonts/points look blown up — restore screen-sized text and N=.
-  if (is_color_rsvp) {
+  # Faceted hue and equiluminance plots opt out: they share a scatter cell
+  # with the other diagrams, and the small size becomes unreadable there.
+  if (is_color_rsvp && !color_rsvp_large_text) {
     png_plot <- png_plot + ggplot2::theme(
       plot.title = ggplot2::element_text(size = 9, hjust = 0),
       plot.subtitle = ggplot2::element_text(size = 16, hjust = 0, lineheight = 1.05),
@@ -1134,6 +1145,7 @@ apply_direct_png_theme <- function(plot,
       axis.text.y = ggplot2::element_text(size = 12),
       legend.title = ggplot2::element_text(size = 12, hjust = 0),
       legend.text = ggplot2::element_text(size = 10, hjust = 0, lineheight = 1.1),
+      strip.text = ggplot2::element_text(size = 14, lineheight = 1.05),
       legend.key.size = grid::unit(0.66 * 4.5, "mm"),
       legend.key.height = grid::unit(1.1 * 10, "pt"),
       legend.key.width = grid::unit(1.1 * 10, "pt"),
