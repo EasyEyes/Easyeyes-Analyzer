@@ -540,7 +540,9 @@ extract_color_rsvp_speeds <- function(data_list, summary_list = NULL, by_experim
   )
 }
 
-prepare_color_rsvp_normalized_speed <- function(data_list, summary_list = NULL) {
+prepare_color_rsvp_normalized_speed <- function(data_list,
+                                                 summary_list = NULL,
+                                                 by_experiment = FALSE) {
   empty <- tibble::tibble(
     participant = character(),
     person_id = character(),
@@ -549,18 +551,32 @@ prepare_color_rsvp_normalized_speed <- function(data_list, summary_list = NULL) 
     actual_transparency = numeric(),
     threshold_transparency = numeric(),
     normalized_transparency = numeric(),
-    wpm = numeric()
+    wpm = numeric(),
+    experiment = character()
   )
-  thr <- extract_color_rsvp_thresholds(data_list, summary_list)
-  spd <- extract_color_rsvp_speeds(data_list, summary_list)
+  thr <- extract_color_rsvp_thresholds(
+    data_list, summary_list, by_experiment = by_experiment
+  )
+  spd <- extract_color_rsvp_speeds(
+    data_list, summary_list, by_experiment = by_experiment
+  )
   if (nrow(thr) == 0 || nrow(spd) == 0) return(empty)
+
+  join_cols <- c("person_id", "text_color")
+  if (isTRUE(by_experiment) &&
+      "experiment" %in% names(thr) &&
+      "experiment" %in% names(spd)) {
+    join_cols <- c(join_cols, "experiment")
+  }
 
   # Join on person_id (Prolific), not Pavlovia nickname — nicknames differ
   # across ColorRsvp17 vs 21 for the same person.
-  spd %>%
+  out <- spd %>%
     dplyr::inner_join(
-      thr %>% dplyr::select(person_id, text_color, threshold_transparency),
-      by = c("person_id", "text_color")
+      thr %>% dplyr::select(dplyr::any_of(c(
+        "person_id", "text_color", "experiment", "threshold_transparency"
+      ))),
+      by = join_cols
     ) %>%
     dplyr::mutate(
       normalized_transparency = actual_transparency / threshold_transparency
@@ -570,11 +586,14 @@ prepare_color_rsvp_normalized_speed <- function(data_list, summary_list = NULL) 
       normalized_transparency > 0,
       is.finite(wpm),
       wpm > 0
-    ) %>%
-    dplyr::select(
-      participant, person_id, prolific_id, text_color, actual_transparency,
-      threshold_transparency, normalized_transparency, wpm
     )
+  keep <- c(
+    "participant", "person_id", "prolific_id", "text_color",
+    "actual_transparency", "threshold_transparency",
+    "normalized_transparency", "wpm"
+  )
+  if ("experiment" %in% names(out)) keep <- c(keep, "experiment")
+  out %>% dplyr::select(dplyr::any_of(keep))
 }
 
 # Compact 3-column legend of short Prolific IDs (first 6 chars).
@@ -915,8 +934,8 @@ color_rsvp_tag_panel_size <- function(p,
   color_rsvp_tag_plot(p)
 }
 
-# Same on-screen type size as the log Color RSVP plots, for linear panels
-# (unique hue, equiluminance, the hue table).
+# Linear Color RSVP panels (unique hue, equiluminance): same text sizing as
+# the log plots. The unique-hue table is separate (theme_void + skip scatter).
 color_rsvp_tag_linear_panel <- function(p, panel_w, panel_h, n_legend = 0) {
   panel_w <- max(as.numeric(panel_w)[1], 3)
   panel_h <- max(as.numeric(panel_h)[1], 2.5)
@@ -939,9 +958,6 @@ color_rsvp_tag_linear_panel <- function(p, panel_w, panel_h, n_legend = 0) {
   attr(p, "plots_fit_to_content") <- color_rsvp_fit_panel_to_3cm
   attr(p, "plots_display_width_in") <- max(panel_w + 1.2, 7, legend_w)
   attr(p, "plots_display_height_in") <- panel_h + 1.8 + legend_h
-  # Two side-by-side panels shrink in the scatter cell. Keep the scatter-tab
-  # text size instead of the smaller 3 cm/decade size.
-  attr(p, "color_rsvp_large_text") <- TRUE
   color_rsvp_tag_plot(p)
 }
 
@@ -1195,8 +1211,8 @@ plot_color_speed_normalized_individual <- function(data_list, summary_list = NUL
     ggplot2::coord_fixed(ratio = 1, xlim = xlim, ylim = ylim, expand = FALSE) +
     ggplot2::annotation_logticks(sides = "lb") +
     ggplot2::labs(
-      subtitle = "Individual RSVP speed vs\ntransparency / threshold transparency",
-      x = "Transparency re threshold",
+      subtitle = "Individual RSVP speed vs\nthreshold-normalized contrast",
+      x = "Threshold-normalized contrast",
       y = "RSVP speed (word/min)"
     ) +
     color_rsvp_theme()
@@ -1287,8 +1303,8 @@ plot_color_speed_normalized_geomean <- function(data_list, summary_list = NULL) 
     ggplot2::coord_fixed(ratio = 1, xlim = xlim, ylim = ylim, expand = FALSE) +
     ggplot2::annotation_logticks(sides = "lb") +
     ggplot2::labs(
-      subtitle = "Geometric mean RSVP speed vs\ntransparency / threshold transparency",
-      x = "Transparency re threshold",
+      subtitle = "Geometric mean RSVP speed vs\nthreshold-normalized contrast",
+      x = "Threshold-normalized contrast",
       y = "RSVP speed (word/min)"
     ) +
     color_rsvp_theme()
@@ -1297,9 +1313,7 @@ plot_color_speed_normalized_geomean <- function(data_list, summary_list = NULL) 
 }
 
 # Geometric mean of speed inside 0.5-log-unit bins of transparency / threshold.
-# Bins with fewer than min_n points are omitted. Every participant with a
-# speed is included, including people who missed an opacity level, so N
-# matches the unbinned geometric-mean plot.
+# Bins with fewer than min_n points are omitted.
 color_rsvp_binned_speed_summary <- function(d, bin_width = 0.5, min_n = 3L) {
   d %>%
     dplyr::mutate(
@@ -1322,9 +1336,12 @@ color_rsvp_binned_speed_summary <- function(d, bin_width = 0.5, min_n = 3L) {
 }
 
 # Geometric mean speed in 0.5-log bins of each person's own ratio.
-# Uses every participant who has a speed, same N as the unbinned plot.
+# Keep each archive separate for threshold join; include every participant
+# who has a speed (do not drop unfinished people).
 plot_color_speed_normalized_geomean_binned <- function(data_list, summary_list = NULL) {
-  d <- prepare_color_rsvp_normalized_speed(data_list, summary_list)
+  d <- prepare_color_rsvp_normalized_speed(
+    data_list, summary_list, by_experiment = TRUE
+  )
   if (nrow(d) == 0) return(NULL)
 
   d <- color_rsvp_apply_color_factor(d)
@@ -1380,7 +1397,7 @@ plot_color_speed_normalized_geomean_binned <- function(data_list, summary_list =
     ggplot2::annotation_logticks(sides = "lb") +
     ggplot2::labs(
       subtitle = "threshold-normalized contrast",
-      x = "threshold-normalized contrast",
+      x = "Threshold-normalized contrast",
       y = "RSVP speed (word/min)"
     ) +
     color_rsvp_theme()
@@ -1416,9 +1433,15 @@ prepare_color_rsvp_residual_threshold <- function(data_list, summary_list = NULL
     )
 }
 
-# Residual speed = individual / geometric mean
-# (within text color × nominal actual transparency).
-prepare_color_rsvp_residual_speed <- function(data_list, summary_list = NULL) {
+# Residual reading speed = individual / smooth-curve geometric mean.
+# The smooth curve is the same 0.5-log-bin geomean used by the binned speed
+# plot (per text color). Residual is still one row per person: linear WPM /
+# bin geomean (== 10^(log10(wpm) - mean(log10(wpm))) inside that bin).
+# Every participant is kept; bins with fewer than min_n points have no curve.
+prepare_color_rsvp_residual_speed <- function(data_list,
+                                               summary_list = NULL,
+                                               bin_width = 0.5,
+                                               min_n = 3L) {
   empty <- tibble::tibble(
     participant = character(),
     person_id = character(),
@@ -1426,6 +1449,7 @@ prepare_color_rsvp_residual_speed <- function(data_list, summary_list = NULL) {
     text_color = character(),
     actual_transparency = numeric(),
     normalized_transparency = numeric(),
+    ratio_bin = numeric(),
     wpm = numeric(),
     geomean_wpm = numeric(),
     residual_wpm = numeric()
@@ -1433,20 +1457,33 @@ prepare_color_rsvp_residual_speed <- function(data_list, summary_list = NULL) {
   d <- prepare_color_rsvp_normalized_speed(data_list, summary_list)
   if (nrow(d) == 0) return(empty)
 
-  d %>%
-    dplyr::group_by(text_color, actual_transparency) %>%
+  d <- d %>%
     dplyr::mutate(
+      ratio_bin = floor(log10(normalized_transparency) / bin_width) * bin_width
+    )
+
+  # Same bin geomean as color_rsvp_binned_speed_summary (per color × bin).
+  curve <- d %>%
+    dplyr::group_by(text_color, ratio_bin) %>%
+    dplyr::summarize(
       geomean_wpm = exp(mean(log(wpm), na.rm = TRUE)),
-      residual_wpm = wpm / geomean_wpm
+      n = dplyr::n(),
+      .groups = "drop"
     ) %>%
-    dplyr::ungroup() %>%
+    dplyr::filter(n >= min_n, is.finite(geomean_wpm), geomean_wpm > 0)
+
+  if (nrow(curve) == 0) return(empty)
+
+  d %>%
+    dplyr::inner_join(curve, by = c("text_color", "ratio_bin")) %>%
+    dplyr::mutate(residual_wpm = wpm / geomean_wpm) %>%
     dplyr::filter(
       is.finite(residual_wpm), residual_wpm > 0,
       is.finite(normalized_transparency), normalized_transparency > 0
     ) %>%
     dplyr::select(
       participant, person_id, prolific_id, text_color, actual_transparency,
-      normalized_transparency, wpm, geomean_wpm, residual_wpm
+      normalized_transparency, ratio_bin, wpm, geomean_wpm, residual_wpm
     )
 }
 
@@ -1499,7 +1536,8 @@ plot_color_threshold_residual <- function(data_list, summary_list = NULL) {
   )
 }
 
-# 6) Residual reading speed vs normalized transparency
+# 6) Residual reading speed vs transparency / threshold transparency.
+# One point per person: individual / that color's 0.5-log-bin geomean curve.
 plot_color_speed_normalized_residual <- function(data_list, summary_list = NULL) {
   d <- prepare_color_rsvp_residual_speed(data_list, summary_list)
   if (nrow(d) == 0) return(NULL)
@@ -1545,8 +1583,8 @@ plot_color_speed_normalized_residual <- function(data_list, summary_list = NULL)
     ggplot2::coord_fixed(ratio = 1, xlim = xlim, ylim = ylim, expand = FALSE) +
     ggplot2::annotation_logticks(sides = "lb") +
     ggplot2::labs(
-      subtitle = "Residual reading speed vs\ntransparency / threshold transparency",
-      x = "Transparency re threshold",
+      subtitle = "Residual reading speed vs\nthreshold-normalized contrast",
+      x = "Threshold-normalized contrast",
       y = "Residual reading speed"
     ) +
     color_rsvp_theme()
@@ -1927,10 +1965,10 @@ plot_color_rsvp_unique_hue_xy <- function(data_list, summary_list = NULL) {
       x = "CIE x",
       y = "CIE y"
     ) +
-    color_rsvp_theme() +
-    ggplot2::theme(strip.text = ggplot2::element_text(size = 14))
+    color_rsvp_theme()
   facet <- color_rsvp_facet_experiment(d$experiment)
   if (!is.null(facet)) p <- p + facet
+  # Same Color RSVP theme/sizing path as the log plots; not the hue table theme.
   color_rsvp_tag_linear_panel(p, panel_w = 5.6, panel_h = 5.2, n_legend = n_part)
 }
 
@@ -2009,56 +2047,72 @@ plot_color_rsvp_unique_hue_table <- function(data_list, summary_list = NULL) {
   p
 }
 
-# Professor:
-# "Visualize the equiluminance settings. Similar to above, EasyEyes saves
-# the equiluminant setting as an sRGB triplet. Using the formulas above,
-# let’s convert that to a luminance value Y (0 to 1). Plot one dot per
-# participant. Vertical scale is Luminance Y. Horizontal scale is color
-# name: Red, Green, Blue, Yellow."
-# Context: the saved color is the last adjustToEquiluminanceTestColorRGBA
-# on "Adjust unique … to equiluminance". Y is relative luminance from
-# srgb_to_xyY (0 black, 1 white). One dot per person at each color. A second
-# day is a separate panel. Dots are spread on the color so people do not
-# stack. A person far from the others is a candidate luminance-match outlier.
+# Equiluminance settings as log-luminance violins: one violin per color.
+# Y is relative luminance from srgb_to_xyY (0 black, 1 white) on the last
+# adjustToEquiluminanceTestColorRGBA. Vertical axis is log10(Y). Individual
+# points stay overlaid (participant shape) so outliers remain visible.
+# A second day is a separate panel.
 plot_color_rsvp_equiluminance_y <- function(data_list, summary_list = NULL) {
   d <- color_rsvp_saved_color_settings(data_list, "equiluminance")
   if (nrow(d) == 0) return(NULL)
   d <- color_rsvp_hue_factor(d)
   color_levels <- attr(d, "color_levels")
-  d <- d %>% dplyr::filter(!is.na(text_color))
-  if (nrow(d) == 0) return(NULL)
   d <- d %>%
-    dplyr::group_by(experiment, text_color) %>%
-    dplyr::mutate(
-      x_pos = as.numeric(text_color) +
-        (dplyr::row_number() - (dplyr::n() + 1) / 2) * (0.72 / pmax(dplyr::n(), 1))
-    ) %>%
-    dplyr::ungroup()
+    dplyr::filter(!is.na(text_color), is.finite(Y), Y > 0)
+  if (nrow(d) == 0) return(NULL)
+
   n_part <- color_rsvp_n_participants(d)
+  ylim <- color_rsvp_log_limits(d$Y)
+  fill_vals <- color_rsvp_palette(color_levels)
+
   p <- ggplot2::ggplot(
     d,
-    ggplot2::aes(x = x_pos, y = Y, color = text_color, shape = participant)
+    ggplot2::aes(x = text_color, y = Y, fill = text_color)
   ) +
-    color_rsvp_geom_points(d, size = 3.2) +
+    ggplot2::geom_violin(
+      trim = TRUE,
+      scale = "width",
+      alpha = 0.55,
+      color = "gray35",
+      linewidth = 0.45,
+      show.legend = FALSE
+    ) +
+    ggplot2::geom_jitter(
+      ggplot2::aes(color = text_color, shape = participant),
+      width = 0.12,
+      height = 0,
+      size = 2.8,
+      alpha = 0.9
+    ) +
     color_rsvp_n_annotation(n_part) +
+    ggplot2::scale_fill_manual(
+      values = fill_vals,
+      breaks = color_levels,
+      drop = FALSE,
+      guide = "none"
+    ) +
     color_rsvp_scale_color(color_levels) +
     color_rsvp_shape_scale(d$participant, point_size = 3.5) +
-    ggplot2::scale_x_continuous(
-      breaks = seq_along(color_levels),
-      labels = color_levels,
-      limits = c(0.4, length(color_levels) + 0.6)
+    ggplot2::scale_x_discrete(drop = FALSE) +
+    ggplot2::scale_y_log10(
+      limits = ylim,
+      breaks = color_rsvp_log_breaks_1_3(ylim),
+      labels = color_rsvp_log_break_labels,
+      expand = c(0, 0)
     ) +
-    ggplot2::scale_y_continuous(limits = c(0, 1), expand = ggplot2::expansion(mult = c(0, 0.04))) +
+    ggplot2::annotation_logticks(sides = "l") +
     ggplot2::labs(
-      subtitle = "Equiluminance setting, luminance Y",
+      subtitle = "Equiluminance setting, log luminance Y",
       x = "Color",
       y = "Luminance Y"
     ) +
-    color_rsvp_theme() +
-    ggplot2::theme(strip.text = ggplot2::element_text(size = 14))
+    color_rsvp_theme()
   facet <- color_rsvp_facet_experiment(d$experiment)
   if (!is.null(facet)) p <- p + facet
-  color_rsvp_tag_linear_panel(p, panel_w = 6.2, panel_h = 4.8, n_legend = n_part)
+  # Same Color RSVP theme/sizing path as the other log Color RSVP plots.
+  color_rsvp_tag_panel_size(
+    p, ylim = ylim, n_cat_x = length(color_levels), n_legend = n_part
+  )
 }
 
 plot_color_transparency_plots <- function(data_list, summary_list = NULL) {
@@ -2079,9 +2133,6 @@ plot_color_transparency_plots <- function(data_list, summary_list = NULL) {
     threshold_geomean = plot_color_threshold_geomean(data_list, summary_list),
     threshold_residual = plot_color_threshold_residual(data_list, summary_list),
     speed_normalized_individual = plot_color_speed_normalized_individual(
-      data_list, summary_list
-    ),
-    speed_normalized_geomean = plot_color_speed_normalized_geomean(
       data_list, summary_list
     ),
     speed_normalized_geomean_binned = plot_color_speed_normalized_geomean_binned(

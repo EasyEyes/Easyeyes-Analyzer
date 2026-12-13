@@ -243,6 +243,13 @@ span.warning-has-explanation {
   100% { transform: rotate(360deg); }
 }
 
+/* Upload modal: one fact per line under the progress bar. */
+#file-progress-detail {
+  white-space: pre-line;
+  line-height: 1.45;
+  min-height: 1.45em;
+}
+
 /* Upload modal: indeterminate bar while R builds the Sessions table. */
 #file-progress-bar.is-indeterminate {
   width: 40% !important;

@@ -31,11 +31,11 @@ renv.lock               # pinned package versions
 
 The app reports progress in two places.
 
-**1. Upload window** (`www/fileUploadProgress.js`). This is a modal that opens when you choose files.
-- *Compressing…* (optional) recompresses STORE zips in the browser before upload.
-- *Uploading…* shows the browser sending the files to the server, with a percentage and bytes sent.
-- *Reading…* is shown while R unzips and reads the files. During this step R reports its own progress.
-- *Processing…* replaces Reading once reading is essentially done. An animated bar runs while R builds the Sessions summary table, so the UI does not look frozen at “Reading 100%”. The modal closes when that table is ready.
+**1. Upload window** (`www/fileUploadProgress.js`). This is a modal that opens when you choose files. Titles use a space before the ellipsis; facts under the bar are one per line (client-side formatting only — R progress payloads are unchanged).
+- *Compressing …* (optional) recompresses STORE zips in the browser before upload.
+- *Uploading …* shows files / bytes / name on separate lines while the browser sends data.
+- *Reading …* is shown while R unzips and reads the files (`Session N of M` and the name on separate lines).
+- *Processing …* replaces Reading once reading is essentially done (title only). An animated bar runs while R builds the Sessions summary table. The modal closes when that table is ready.
 
 **2. Plots progress window** (`www/plotsPageProgress.js` and `R/server/plots_tab_server.R`). This is a small floating panel on the Plots tab. You can drag it or close it, and it never blocks the page. Plots that have already finished can be viewed and downloaded while later ones are still being made.
 

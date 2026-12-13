@@ -1131,8 +1131,6 @@ apply_direct_png_theme <- function(plot,
   # Color-RSVP panels are absolute 3 cm/decade. The default Plots PNG theme
   # (subtitle ~36, legend ~20, GeomText ×2) is calibrated for larger canvases
   # and makes fonts/points look blown up — restore screen-sized text and N=.
-  # Faceted hue and equiluminance plots opt out: they share a scatter cell
-  # with the other diagrams, and the small size becomes unreadable there.
   if (is_color_rsvp && !color_rsvp_large_text) {
     png_plot <- png_plot + ggplot2::theme(
       plot.title = ggplot2::element_text(size = 9, hjust = 0),

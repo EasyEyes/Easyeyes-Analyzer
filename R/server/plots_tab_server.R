@@ -120,7 +120,7 @@ register_plots_tab_server <- function(output,
                                       maxPlotsHistSlots = 36,
                                       maxPlotsAgeSlots = 12,
                                       maxPlotsScatterSlots = 30,
-                                      maxPlotsViolinSlots = 10,
+                                      maxPlotsViolinSlots = 12,
                                       maxPlotsFontComparisonSlots = 10,
                                       maxPlotsPersianPhaseSlots = 24) {
 
@@ -322,6 +322,20 @@ register_plots_tab_server <- function(output,
       list(plot = violins$beauty, fname = 'beauty-violin-by-font-plot', keep_colors = FALSE),
       list(plot = violins$cmfrt, fname = 'comfort-violin-by-font-plot', keep_colors = FALSE),
       list(plot = violins$familiarity, fname = 'familiarity-violin-by-font-plot', keep_colors = FALSE)
+    )
+
+    plot_calls <- c(
+      plot_calls,
+      list(
+        list(
+          plot = plot_color_rsvp_equiluminance_y(
+            files()$data_list,
+            files()$summary_list
+          ),
+          fname = "color-rsvp-equiluminance-luminance",
+          keep_colors = TRUE
+        )
+      )
     )
     
     for (call in plot_calls) {
@@ -601,10 +615,6 @@ register_plots_tab_server <- function(output,
         fname = "color-rsvp-speed-vs-normalized-transparency-individual"
       ),
       list(
-        plot = color_transparency$speed_normalized_geomean,
-        fname = "color-rsvp-speed-vs-normalized-transparency-geomean"
-      ),
-      list(
         plot = color_transparency$speed_normalized_geomean_binned,
         fname = "color-rsvp-speed-vs-normalized-transparency-geomean-binned"
       ),
@@ -645,8 +655,11 @@ register_plots_tab_server <- function(output,
         fname = "color-rsvp-unique-hue-table"
       ),
       list(
-        plot = color_transparency$equiluminance_y,
-        fname = "color-rsvp-equiluminance-luminance"
+        plot = plot_rsvp_speed_vs_sound(
+          files()$data_list,
+          files()$summary_list
+        ),
+        fname = "rsvp-reading-speed-vs-sound-name"
       ),
       list(plot = aud_plots$scatter, fname = 'auditory-crowding-melody-db-vs-crowding-threshold'),
       list(plot = test_retest_plots$reading, fname = 'retest-test-reading'),
@@ -2147,12 +2160,14 @@ register_plots_tab_server <- function(output,
                   }
                 }
                 plot_to_save <- copy_png_axis_scale_attrs(plot_obj, plot_to_save)
-                # All Plots-tab scatters: axis numbers +50%, axis titles +30%.
-                plot_to_save <- tag_png_axis_scales(
-                  plot_to_save,
-                  axis_text = 1.5,
-                  axis_title = 1.3
-                )
+                # Scatter PNG axis boost — not for the unique-hue table (own theme).
+                if (!skip_scatter_theme) {
+                  plot_to_save <- tag_png_axis_scales(
+                    plot_to_save,
+                    axis_text = 1.5,
+                    axis_title = 1.3
+                  )
+                }
                 scatter_h <- attr(plot_obj, "plots_display_height_in", exact = TRUE)
                 if (!is.numeric(scatter_h) || length(scatter_h) < 1 || !is.finite(scatter_h[1]) ||
                     scatter_h[1] <= 0) {
@@ -2233,12 +2248,14 @@ register_plots_tab_server <- function(output,
             }
           }
           plot_to_save <- copy_png_axis_scale_attrs(plot_obj, plot_to_save)
-          # All Plots-tab scatters: axis numbers +50%, axis titles +30%.
-          plot_to_save <- tag_png_axis_scales(
-            plot_to_save,
-            axis_text = 1.5,
-            axis_title = 1.3
-          )
+          # Scatter PNG axis boost — not for the unique-hue table (own theme).
+          if (!skip_scatter_theme) {
+            plot_to_save <- tag_png_axis_scales(
+              plot_to_save,
+              axis_text = 1.5,
+              axis_title = 1.3
+            )
+          }
           scatter_h <- attr(plot_obj, "plots_display_height_in", exact = TRUE)
           if (!is.numeric(scatter_h) || length(scatter_h) < 1 || !is.finite(scatter_h[1]) ||
               scatter_h[1] <= 0) {
@@ -2310,6 +2327,7 @@ register_plots_tab_server <- function(output,
             app_profile_time(app_profiler, plots_profile_image_label("violin", ii, violinPlots()$fileNames), {
               tryCatch({
                 plot_obj <- violinPlots()$plotList[[ii]]
+                is_color_rsvp <- isTRUE(attr(plot_obj, "color_rsvp_plot", exact = TRUE))
                 violin_w <- attr(plot_obj, "plots_display_width_in", exact = TRUE)
                 if (!is.numeric(violin_w) || length(violin_w) < 1 || !is.finite(violin_w[1]) ||
                     violin_w[1] <= 0) {
@@ -2326,6 +2344,21 @@ register_plots_tab_server <- function(output,
                 }
                 plot_to_save <- if (is_placeholder_plot(plot_obj)) {
                   plot_obj
+                } else if (is_color_rsvp) {
+                  # Color RSVP equiluminance violin: same theme path as scatter
+                  # Color RSVP plots (not the generic violin plt_theme).
+                  plot_to_save <- plot_obj
+                  if (exists("color_rsvp_title_offset_theme", mode = "function")) {
+                    plot_to_save <- plot_to_save + color_rsvp_title_offset_theme()
+                  }
+                  if (exists("color_rsvp_restore_size_attrs", mode = "function")) {
+                    plot_to_save <- color_rsvp_restore_size_attrs(
+                      plot_obj, plot_to_save
+                    )
+                  } else {
+                    attr(plot_to_save, "color_rsvp_plot") <- TRUE
+                  }
+                  plot_to_save
                 } else {
                   # plt_theme sets plot.title.position = "plot", which makes the
                   # y-axis title overlap the subtitle; force panel for all violins.
@@ -2333,16 +2366,27 @@ register_plots_tab_server <- function(output,
                     ggplot2::theme(plot.title.position = "panel")
                 }
                 plot_to_save <- copy_png_axis_scale_attrs(plot_obj, plot_to_save)
+                if (is_color_rsvp) {
+                  plot_to_save <- tag_png_axis_scales(
+                    plot_to_save,
+                    axis_text = 1.5,
+                    axis_title = 1.3
+                  )
+                }
                 # Grow canvas width with N, but keep the same px/in as a normal
                 # 8in / 700px violin so points and fonts do not zoom up.
-                violin_disp_w <- round(700 * (violin_w / 8))
+                violin_disp_w <- if (is_color_rsvp) {
+                  max(700, round(700 * (violin_w / 7)))
+                } else {
+                  round(700 * (violin_w / 8))
+                }
                 result <- render_plots_display_png(
                   plot_to_save,
                   width_in = violin_w,
                   height_in = violin_h,
                   disp_w = violin_disp_w,
-                  text_scale = 1.4,
-                  scale_axis_text = FALSE,
+                  text_scale = if (is_color_rsvp) 1 else 1.4,
+                  scale_axis_text = !is_color_rsvp,
                   limitsize = FALSE
                 )
                 mark_stage_rendered(
@@ -2395,6 +2439,7 @@ register_plots_tab_server <- function(output,
           if (is_placeholder_plot(violinPlots()$plotList[[ii]])) return(invisible(NULL))
 
           plot_obj <- violinPlots()$plotList[[ii]]
+          is_color_rsvp <- isTRUE(attr(plot_obj, "color_rsvp_plot", exact = TRUE))
           violin_w <- attr(plot_obj, "plots_display_width_in", exact = TRUE)
           if (!is.numeric(violin_w) || length(violin_w) < 1 || !is.finite(violin_w[1]) ||
               violin_w[1] <= 0) {
@@ -2409,9 +2454,32 @@ register_plots_tab_server <- function(output,
           } else {
             violin_h <- as.numeric(violin_h[1])
           }
-          plot_to_save <- plot_obj + plt_theme +
-            ggplot2::theme(plot.title.position = "panel")
-          violin_disp_w <- round(700 * (violin_w / 8))
+          plot_to_save <- if (is_color_rsvp) {
+            plot_to_save <- plot_obj
+            if (exists("color_rsvp_title_offset_theme", mode = "function")) {
+              plot_to_save <- plot_to_save + color_rsvp_title_offset_theme()
+            }
+            if (exists("color_rsvp_restore_size_attrs", mode = "function")) {
+              plot_to_save <- color_rsvp_restore_size_attrs(
+                plot_obj, plot_to_save
+              )
+            } else {
+              attr(plot_to_save, "color_rsvp_plot") <- TRUE
+            }
+            tag_png_axis_scales(
+              plot_to_save,
+              axis_text = 1.5,
+              axis_title = 1.3
+            )
+          } else {
+            plot_obj + plt_theme +
+              ggplot2::theme(plot.title.position = "panel")
+          }
+          violin_disp_w <- if (is_color_rsvp) {
+            max(700, round(700 * (violin_w / 7)))
+          } else {
+            round(700 * (violin_w / 8))
+          }
           save_plots_display_download(
             file = file,
             plot = plot_to_save,
@@ -2419,8 +2487,8 @@ register_plots_tab_server <- function(output,
             width_in = violin_w,
             height_in = violin_h,
             disp_w = violin_disp_w,
-            text_scale = 1.4,
-            scale_axis_text = FALSE,
+            text_scale = if (is_color_rsvp) 1 else 1.4,
+            scale_axis_text = !is_color_rsvp,
             limitsize = FALSE
           )
         }

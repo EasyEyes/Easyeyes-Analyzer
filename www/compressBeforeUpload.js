@@ -10,6 +10,9 @@
   var MIN_SAVINGS_RATIO = 0.05; // keep result only if >=5% smaller
   var ZIP_LOCAL_SIG = 0x04034b50;
 
+  // Space + unicode ellipsis — match EasyEyes / Plots progress copy.
+  var ELLIPSIS = " \u2026";
+
   function formatBytes(n) {
     if (!isFinite(n) || n < 0) return "";
     if (n < 1024) return Math.round(n) + " B";
@@ -20,9 +23,22 @@
     return (n / (1024 * 1024 * 1024)).toFixed(2) + " GB";
   }
 
+  // Always a string (possibly multiline). Keep the EasyEyesFileProgress
+  // protocol identical — no new phases or array payloads.
+  function detailLines(lines) {
+    if (!lines || !lines.length) return "";
+    var out = [];
+    for (var i = 0; i < lines.length; i++) {
+      var s = String(lines[i] == null ? "" : lines[i]).trim();
+      if (s) out.push(s);
+    }
+    return out.join("\n");
+  }
+
   function updateProgress(pct, detail, title) {
+    var text = typeof detail === "string" ? detail : detailLines(detail);
     if (window.EasyEyesFileProgress && EasyEyesFileProgress.setUploading) {
-      EasyEyesFileProgress.setUploading(pct, detail);
+      EasyEyesFileProgress.setUploading(pct, text);
     }
     var bar = document.getElementById("file-progress-bar");
     var pctEl = document.getElementById("file-progress-pct");
@@ -36,7 +52,7 @@
     if (pctEl && typeof pct === "number") {
       pctEl.innerText = Math.round(pct) + "%";
     }
-    if (detailEl && detail) detailEl.innerText = detail;
+    if (detailEl && text) detailEl.textContent = text;
     if (h2 && title) h2.textContent = title;
   }
 
@@ -143,7 +159,7 @@
             if (onProgress) {
               onProgress(
                 (i / Math.max(names.length, 1)) * 50,
-                "Recompressing " + i + "/" + names.length + ": " + name
+                "Reading" + ELLIPSIS
               );
             }
           });
@@ -154,9 +170,7 @@
           if (onProgress) {
             onProgress(
               50 + (meta.percent || 0) / 2,
-              "Writing compressed ZIP (" +
-                Math.round(meta.percent || 0) +
-                "%)..."
+              "Writing" + ELLIPSIS
             );
           }
         });
@@ -179,7 +193,10 @@
           if (onProgress) {
             onProgress(
               (i / Math.max(list.length, 1)) * 50,
-              "Adding " + i + "/" + list.length + ": " + file.name
+              detailLines([
+                "File " + i + "/" + list.length,
+                "Reading" + ELLIPSIS
+              ])
             );
           }
         });
@@ -190,7 +207,10 @@
         if (onProgress) {
           onProgress(
             50 + (meta.percent || 0) / 2,
-            "Compressing ZIP (" + Math.round(meta.percent || 0) + "%)..."
+            detailLines([
+              "File " + list.length + "/" + list.length,
+              "Writing" + ELLIPSIS
+            ])
           );
         }
       });
@@ -240,17 +260,15 @@
 
     updateProgress(
       0,
-      "Checking whether browser compression will help (" +
-        formatBytes(originalBytes) +
-        ")...",
-      "Compressing..."
+      detailLines(["Checking" + ELLIPSIS]),
+      "Compressing" + ELLIPSIS
     );
 
     var work = Promise.resolve(null);
 
     if (allLoose) {
       work = packLooseFiles(files, function (pct, detail) {
-        updateProgress(pct, detail, "Compressing...");
+        updateProgress(pct, detail, "Compressing" + ELLIPSIS);
       }).then(function (blob) {
         var base =
           files.length === 1
@@ -266,15 +284,17 @@
         if (!zipLooksMostlyStored(buf)) {
           updateProgress(
             0,
-            "ZIP already compressed; uploading as-is (" +
-              formatBytes(originalBytes) +
-              ").",
-            "Uploading..."
+            "ZIP already compressed; uploading as-is.",
+            "Uploading" + ELLIPSIS
           );
           return null;
         }
         return recompressExistingZip(files[0], function (pct, detail) {
-          updateProgress(pct, detail, "Compressing...");
+          updateProgress(
+            pct,
+            detailLines(["File 1/1", detail]),
+            "Compressing" + ELLIPSIS
+          );
         }).then(function (blob) {
           return new File([blob], files[0].name, {
             type: "application/zip",
@@ -297,8 +317,11 @@
             return recompressExistingZip(file, function (pct, detail) {
               updateProgress(
                 ((idx - 1) / files.length) * 100 + pct / files.length,
-                "File " + idx + "/" + files.length + " — " + detail,
-                "Compressing..."
+                detailLines([
+                  "File " + idx + "/" + files.length,
+                  detail
+                ]),
+                "Compressing" + ELLIPSIS
               );
             }).then(function (blob) {
               var compressed = new File([blob], file.name, {
@@ -333,19 +356,18 @@
             "Compression saved little; uploading original (" +
               formatBytes(originalBytes) +
               ").",
-            "Uploading..."
+            "Uploading" + ELLIPSIS
           );
           return false;
         }
 
         updateProgress(
           100,
-          "Compressed " +
-            formatBytes(originalBytes) +
-            " → " +
-            formatBytes(newBytes) +
-            ". Starting upload...",
-          "Uploading..."
+          detailLines([
+            formatBytes(originalBytes) + " → " + formatBytes(newBytes),
+            "Starting upload" + ELLIPSIS
+          ]),
+          "Uploading" + ELLIPSIS
         );
         console.info(
           "[EasyEyes] Pre-upload compress:",
@@ -363,8 +385,8 @@
         console.error("[EasyEyes] Pre-upload compress failed:", err);
         updateProgress(
           0,
-          "Compression failed; uploading original files...",
-          "Uploading..."
+          "Compression failed; uploading original files" + ELLIPSIS,
+          "Uploading" + ELLIPSIS
         );
         return false;
       });

@@ -113,35 +113,39 @@ stopifnot(
   fut_spd$text_color == "Orange"
 )
 
-# Morning and evening archives can use different opacity levels. The binned
-# geometric mean must still count every participant, same N as the unbinned plot.
+# Binned plot keeps unfinished people (same N as everyone with a speed).
 source("R/plot/font_comparision_plots.R")
-session_for <- function(prolific, levels) {
-  thr <- quest_row(
-    18, "RSVP threshold fontTransparency  - Yellow", "fontTransparency", log10(0.2)
-  )
-  thr$ProlificParticipantID <- prolific
-  thr$participant <- prolific
-  speeds <- lapply(levels, function(lv) {
-    row <- quest_row(
-      19,
-      paste0("RSVP ", lv, " fontTransparency - Yellow"),
-      "targetDurationSec",
-      log10(60 / 100)
+session_for <- function(experiment, prolific, levels, colors = c("Black", "Yellow")) {
+  rows <- list()
+  for (color in colors) {
+    thr <- quest_row(
+      18,
+      paste0("RSVP threshold fontTransparency  - ", color),
+      "fontTransparency",
+      log10(0.2)
     )
-    row$ProlificParticipantID <- prolific
-    row$participant <- prolific
-    row$fontTransparency <- lv
-    row
-  })
-  bind_rows(c(list(thr), speeds))
+    thr$experiment <- experiment
+    thr$ProlificParticipantID <- prolific
+    thr$participant <- prolific
+    thr$fontColorName <- color
+    rows[[length(rows) + 1L]] <- thr
+    for (lv in levels) {
+      row <- quest_row(
+        19,
+        paste0("RSVP ", lv, " fontTransparency - ", color),
+        "targetDurationSec",
+        log10(60 / 100)
+      )
+      row$experiment <- experiment
+      row$ProlificParticipantID <- prolific
+      row$participant <- prolific
+      row$fontTransparency <- lv
+      row$fontColorName <- color
+      rows[[length(rows) + 1L]] <- row
+    }
+  }
+  bind_rows(rows)
 }
-# Three people at 1 / 0.32 / 0.1, two at 1 / 0.22 / 0.05. Half the group
-# does not share a level set, which used to drop the smaller group.
-mixed <- c(
-  lapply(c("eve1", "eve2", "eve3"), function(id) session_for(id, c(1, 0.32, 0.1))),
-  lapply(c("morn1", "morn2"), function(id) session_for(id, c(1, 0.22, 0.05)))
-)
 n_on_plot <- function(p) {
   labs <- unlist(lapply(p$layers, function(layer) {
     if (is.null(layer$data) || !"label" %in% names(layer$data)) return(character())
@@ -150,13 +154,34 @@ n_on_plot <- function(p) {
   labs <- labs[grepl("italic\\(N\\)", labs)]
   as.integer(sub(".*~", "", labs[[1]]))
 }
-unbinned <- plot_color_speed_normalized_geomean(mixed)
-binned <- plot_color_speed_normalized_geomean_binned(mixed)
-stopifnot(
-  !is.null(unbinned),
-  !is.null(binned),
-  n_on_plot(unbinned) == 5L,
-  n_on_plot(binned) == 5L
+
+# Four finished people, one missing 0.1 → still N = 5 on the binned plot.
+core <- c(
+  lapply(c("a", "b", "c", "d"), function(id) {
+    session_for("ColorRsvpX", id, c(1, 0.32, 0.1))
+  }),
+  list(session_for("ColorRsvpX", "partial", c(1, 0.32)))
 )
+binned_core <- plot_color_speed_normalized_geomean_binned(core)
+stopifnot(!is.null(binned_core), n_on_plot(binned_core) == 5L)
+
+# Residual = individual / 0.5-log-bin geomean (smooth curve). Identical
+# speeds → residual 1; still one row per person × color × opacity.
+identical_speed <- lapply(c("p1", "p2", "p3"), function(id) {
+  session_for("ColorRsvpZ", id, c(1, 0.32, 0.1), colors = c("Black", "Yellow"))
+})
+res <- prepare_color_rsvp_residual_speed(identical_speed)
+stopifnot(
+  nrow(res) == 18L,
+  all(abs(res$residual_wpm - 1) < 1e-9),
+  all(abs(res$wpm / res$geomean_wpm - res$residual_wpm) < 1e-12)
+)
+# Equivalent log form inside each color × 0.5-log bin.
+by_bin <- split(res, list(res$text_color, res$ratio_bin), drop = TRUE)
+stopifnot(all(vapply(by_bin, function(g) {
+  all(abs(10^(log10(g$wpm) - mean(log10(g$wpm))) - g$residual_wpm) < 1e-9)
+}, logical(1))))
+res_plot <- plot_color_speed_normalized_residual(identical_speed)
+stopifnot(!is.null(res_plot), n_on_plot(res_plot) == 3L)
 
 cat("colorRsvpBlocks: ok\n")

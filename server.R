@@ -54,7 +54,7 @@ shinyServer(function(input, output, session) {
                {
                  app_profiler$reset("file upload dialog opened")
                  shinyalert(
-                   title = "Uploading...",
+                   title = "Uploading \u2026",
                    text = paste0(
                      '<div style="margin-top: 20px; padding: 0 10px;">',
                      '  <div style="background-color: #e0e0e0; border-radius: 8px; overflow: hidden; height: 28px; box-shadow: inset 0 1px 3px rgba(0,0,0,0.15);">',
@@ -62,8 +62,9 @@ shinyServer(function(input, output, session) {
                      '      <span id="file-progress-pct" style="color: white; font-size: 13px; font-weight: bold;">0%</span>',
                      '    </div>',
                      '  </div>',
-                     '  <p id="file-progress-detail" style="margin-top: 14px; color: #555; font-size: 14px;">',
-                     'Starting browser upload...</p>',
+                     '  <p id="file-progress-detail" style="margin-top: 14px; color: #555; font-size: 14px; white-space: pre-line; line-height: 1.45;">',
+                     "Starting \u2026",
+                     '</p>',
                      '</div>'
                    ),
                    size = "m",

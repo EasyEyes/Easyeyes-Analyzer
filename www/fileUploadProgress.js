@@ -5,11 +5,17 @@
  * Phases: idle → uploading → waiting_server → reading → processing → done
  *
  * After Reading reaches 100%, the modal switches to an animated
- * "Processing…" state (summary table / thresholds) so the UI does not look
+ * "Processing …" state (summary table / thresholds) so the UI does not look
  * frozen at "Reading … 100%". On close we enter "done" (not idle) so a
  * late shiny:inputchanged for `file` cannot reopen Reading at 0%.
+ *
+ * Display only: titles use a space before "…"; facts under the bar are one
+ * per line. R→JS progress payloads are unchanged — formatting is client-side.
  */
 (function () {
+  // Space + unicode ellipsis (EasyEyes / Plots progress style).
+  var ELLIPSIS = " \u2026";
+
   var state = {
     phase: "idle", // idle | uploading | waiting_server | reading | processing | done
     totalBytes: 0,
@@ -51,6 +57,97 @@
     return (n / (1024 * 1024 * 1024)).toFixed(2) + " GB";
   }
 
+  // "2.4 / 11.4 MB" — unit once, from total size.
+  function formatBytePair(loaded, total) {
+    if (!isFinite(total) || total < 0) return "";
+    if (!isFinite(loaded) || loaded < 0) loaded = 0;
+    var unit;
+    var div;
+    var decimals;
+    if (total < 1024) {
+      unit = "B";
+      div = 1;
+      decimals = 0;
+    } else if (total < 1024 * 1024) {
+      unit = "KB";
+      div = 1024;
+      decimals = 1;
+    } else if (total < 1024 * 1024 * 1024) {
+      unit = "MB";
+      div = 1024 * 1024;
+      decimals = 1;
+    } else {
+      unit = "GB";
+      div = 1024 * 1024 * 1024;
+      decimals = 2;
+    }
+    return (
+      (loaded / div).toFixed(decimals) +
+      " / " +
+      (total / div).toFixed(decimals) +
+      " " +
+      unit
+    );
+  }
+
+  function basenameOnly(name) {
+    return String(name || "").replace(/^.*[\\/]/, "");
+  }
+
+  // Truncation ellipsis (no leading space), e.g. ColorRsvp…
+  function truncateFileName(name, maxLen) {
+    maxLen = maxLen || 28;
+    var base = basenameOnly(name);
+    if (base.length <= maxLen) return base;
+    return base.slice(0, Math.max(1, maxLen - 1)) + "\u2026";
+  }
+
+  // In-progress name with spaced ellipsis, e.g. CalmWhite …
+  function activityNameLine(name) {
+    var base = basenameOnly(name).replace(/\.[^.]+$/, "");
+    if (!base) base = basenameOnly(name);
+    if (base.length > 28) {
+      return base.slice(0, 27) + "\u2026";
+    }
+    return base + ELLIPSIS;
+  }
+
+  function joinDetailLines(lines) {
+    if (!lines || !lines.length) return "";
+    var out = [];
+    for (var i = 0; i < lines.length; i++) {
+      var s = String(lines[i] == null ? "" : lines[i]).trim();
+      if (s) out.push(s);
+    }
+    return out.join("\n");
+  }
+
+  // Turn R's "Session N of M: file" (or a bare filename) into one fact per line.
+  // Always returns a string — never throws.
+  function formatReadingDetail(detail) {
+    try {
+      var raw = detail == null ? "" : String(detail);
+      var s = raw.replace(/^\s+|\s+$/g, "");
+      if (!s) return "";
+      // Drop redundant phase echo (title already says Reading …).
+      if (
+        /^(reading|waiting|processing)(\s*\u2026|\s*\.{1,3})?$/i.test(s)
+      ) {
+        return "";
+      }
+      var m = s.match(/^Session\s+(\d+)\s+of\s+(\d+)\s*:\s*(.+)$/i);
+      if (m) {
+        return joinDetailLines([
+          "Session " + m[1] + " of " + m[2],
+          activityNameLine(m[3])
+        ]);
+      }
+      return activityNameLine(s);
+    } catch (e) {
+      return detail == null ? "" : String(detail);
+    }
+  }
+
   function setModalTitle(title) {
     if (!title) return;
     var el =
@@ -84,18 +181,18 @@
     }
   }
 
+  // Title only — no redundant "Processing …" footnote under the bar.
+  // Keep a sentinel interval so the bodyObserver re-entry guard still works.
   function startProcessingDots() {
     stopProcessingDots();
-    var frames = ["Processing", "Processing.", "Processing..", "Processing..."];
-    var i = 0;
-    var tick = function () {
-      var detailEl = document.getElementById("file-progress-detail");
-      if (detailEl) detailEl.innerText = frames[i % frames.length];
-      setModalTitle("Processing...");
-      i += 1;
-    };
-    tick();
-    state.processingDotsTimer = window.setInterval(tick, 450);
+    var detailEl = document.getElementById("file-progress-detail");
+    if (detailEl) detailEl.textContent = "";
+    setModalTitle("Processing" + ELLIPSIS);
+    state.processingDotsTimer = window.setInterval(function () {
+      var el = document.getElementById("file-progress-detail");
+      if (el && el.textContent) el.textContent = "";
+      setModalTitle("Processing" + ELLIPSIS);
+    }, 1000);
   }
 
   function setModalProgress(pct, detail, title) {
@@ -122,8 +219,9 @@
         }
       }
     }
+    // detail must remain a string (possibly with \n). Do not change phase logic.
     if (detailEl && typeof detail === "string" && state.phase !== "processing") {
-      detailEl.innerText = detail;
+      detailEl.textContent = detail;
     }
     if (title && state.phase !== "processing") setModalTitle(title);
     return true;
@@ -169,22 +267,16 @@
   }
 
   function buildUploadDetail(pct, fileName) {
-    var parts = [];
+    var lines = [];
     if (state.fileCount > 0) {
-      parts.push(
-        state.fileCount === 1
-          ? "Uploading 1 file"
-          : "Uploading " + state.fileCount + " files"
-      );
-    } else {
-      parts.push("Uploading to server");
+      lines.push(state.fileCount === 1 ? "1 file" : state.fileCount + " files");
     }
     if (state.totalBytes > 0 && isFinite(pct)) {
       var loaded = (pct / 100) * state.totalBytes;
-      parts.push(formatBytes(loaded) + " / " + formatBytes(state.totalBytes));
+      lines.push(formatBytePair(loaded, state.totalBytes));
     }
-    if (fileName) parts.push(fileName);
-    return parts.join(" — ");
+    if (fileName) lines.push(truncateFileName(fileName));
+    return joinDetailLines(lines);
   }
 
   function enterProcessing() {
@@ -200,7 +292,7 @@
     setBarIndeterminate(true);
     var pctEl = document.getElementById("file-progress-pct");
     if (pctEl) pctEl.innerText = "";
-    setModalTitle("Processing...");
+    setModalTitle("Processing" + ELLIPSIS);
     startProcessingDots();
   }
 
@@ -216,7 +308,7 @@
     state.phase = "waiting_server";
     stopWatchingUpload();
     setBarIndeterminate(false);
-    setModalProgress(100, "Waiting...", "Reading...");
+    setModalProgress(100, "Waiting" + ELLIPSIS, "Reading" + ELLIPSIS);
   }
 
   function dismissUploadProgressAlert() {
@@ -288,7 +380,7 @@
       setModalProgress(
         state.lastPct,
         buildUploadDetail(state.lastPct, info.fileName),
-        "Uploading..."
+        "Uploading" + ELLIPSIS
       );
       return;
     }
@@ -309,7 +401,7 @@
     setModalProgress(
       pct,
       buildUploadDetail(pct, info.fileName),
-      "Uploading..."
+      "Uploading" + ELLIPSIS
     );
   }
 
@@ -374,7 +466,7 @@
     setModalProgress(
       0,
       buildUploadDetail(0, files.length ? files[0].name : ""),
-      "Uploading..."
+      "Uploading" + ELLIPSIS
     );
     startWatchingUpload();
   }
@@ -385,9 +477,10 @@
       // or a re-fired file inputchanged after close used to stick at 0%).
       if (isPastReading()) return;
 
-      // Post-read / late merge: switch to animated Processing… so the UI is
+      // Post-read / late merge: switch to animated Processing … so the UI is
       // not stuck on "Reading … 100%" while R builds the Sessions table
       // (that work often runs before the next message can flush).
+      // Match against the RAW R detail string — same as before the UI restyle.
       if (
         (typeof pct === "number" && pct >= 99.5) ||
         (typeof detail === "string" && /processing|merging/i.test(detail))
@@ -401,10 +494,10 @@
       setBarIndeterminate(false);
       setModalProgress(
         pct,
-        detail || "Reading...",
-        "Reading..."
+        formatReadingDetail(detail),
+        "Reading" + ELLIPSIS
       );
-      // If R goes quiet near the end of reading, still show Processing…
+      // If R goes quiet near the end of reading, still show Processing …
       // rather than a frozen "Reading … 95%".
       if (typeof pct === "number" && pct >= 85) {
         clearProcessingWatchdog();
@@ -416,20 +509,21 @@
     setProcessing: function (detail) {
       if (state.phase === "done") return;
       enterProcessing();
-      if (detail && typeof detail === "string") {
-        var detailEl = document.getElementById("file-progress-detail");
-        // Dots animation owns the detail text; ignore static overrides.
-        if (detailEl && !state.processingDotsTimer) {
-          detailEl.innerText = detail;
-        }
-      }
+      // Do not put a "Processing …" footnote under the bar — title is enough.
     },
     setUploading: function (pct, detail) {
       if (state.phase === "done") return;
       state.phase = "uploading";
       stopProcessingDots();
       setBarIndeterminate(false);
-      setModalProgress(pct, detail, "Uploading...");
+      // detail may already be a multiline string from compressBeforeUpload.
+      var text =
+        typeof detail === "string"
+          ? detail
+          : detail == null
+            ? ""
+            : String(detail);
+      setModalProgress(pct, text, "Uploading" + ELLIPSIS);
     },
     markWaitingForServer: markWaitingForServer,
     finish: finishAndClose,
