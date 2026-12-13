@@ -241,9 +241,7 @@
   function displayLines(counts) {
     if (state.awaitingServer) {
       return {
-        stage: serverBusy()
-          ? "Waiting for R …"
-          : "Starting plots …",
+        stage: "Preparing plots …",
         detail: ""
       };
     }

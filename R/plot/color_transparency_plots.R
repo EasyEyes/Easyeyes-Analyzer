@@ -934,8 +934,8 @@ color_rsvp_tag_panel_size <- function(p,
   color_rsvp_tag_plot(p)
 }
 
-# Linear Color RSVP panels (unique hue, equiluminance): same text sizing as
-# the log plots. The unique-hue table is separate (theme_void + skip scatter).
+# Linear Color RSVP panels (unique hue): scatter-tab text, not 3 cm/decade.
+# The unique-hue table is separate (theme_void + skip scatter).
 color_rsvp_tag_linear_panel <- function(p, panel_w, panel_h, n_legend = 0) {
   panel_w <- max(as.numeric(panel_w)[1], 3)
   panel_h <- max(as.numeric(panel_h)[1], 2.5)
@@ -958,6 +958,7 @@ color_rsvp_tag_linear_panel <- function(p, panel_w, panel_h, n_legend = 0) {
   attr(p, "plots_fit_to_content") <- color_rsvp_fit_panel_to_3cm
   attr(p, "plots_display_width_in") <- max(panel_w + 1.2, 7, legend_w)
   attr(p, "plots_display_height_in") <- panel_h + 1.8 + legend_h
+  attr(p, "color_rsvp_large_text") <- TRUE
   color_rsvp_tag_plot(p)
 }
 
@@ -2109,10 +2110,12 @@ plot_color_rsvp_equiluminance_y <- function(data_list, summary_list = NULL) {
     color_rsvp_theme()
   facet <- color_rsvp_facet_experiment(d$experiment)
   if (!is.null(facet)) p <- p + facet
-  # Same Color RSVP theme/sizing path as the other log Color RSVP plots.
-  color_rsvp_tag_panel_size(
+  # Log y, but shown in the violin tab: scatter-tab text, not 3 cm/decade.
+  p <- color_rsvp_tag_panel_size(
     p, ylim = ylim, n_cat_x = length(color_levels), n_legend = n_part
   )
+  attr(p, "color_rsvp_large_text") <- TRUE
+  p
 }
 
 plot_color_transparency_plots <- function(data_list, summary_list = NULL) {

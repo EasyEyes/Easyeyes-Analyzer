@@ -37,6 +37,9 @@ shinyServer(function(input, output, session) {
     enabled = identical(Sys.getenv("EASYEYES_PROFILE", if (is_local) "true" else "false"), "true")
   )
   emptyArchives <- reactiveVal(character())
+  # When uploading while already on Plots, defer threshold/plot work one flush so
+  # the Processing modal can close and the Plots progress panel can paint first.
+  plots_upload_gate <- reactiveVal(TRUE)
 
   # Explanation maps for Sessions summary popups (CSV kept in sync by GitHub Action).
   send_summary_explanations <- function() {
@@ -310,6 +313,9 @@ shinyServer(function(input, output, session) {
     if (is.null(files())) {
       return(NULL)
     }
+    # After an upload on Plots, wait one flush so the Processing modal can close
+    # and the Plots progress panel can show "Preparing plots …" before thresholds.
+    req(isTRUE(plots_upload_gate()))
     # Depend on summary_table() so Sessions compute is shared (not rebuilt inside generate_threshold).
     sessions_summary <- summary_table()
     if (is.null(sessions_summary)) {
@@ -603,11 +609,7 @@ shinyServer(function(input, output, session) {
 
   #### Event Handler ####
   
-  # Close the upload/Processing modal once the Sessions table is ready
-  # (not as soon as read_files returns — that left a long frozen "Reading 100%").
-  # Use shinyalert::closeAlert() — client swal.close() does not dismiss these modals.
-  observeEvent(summary_table(), {
-    req(files())
+  close_upload_processing_modal <- function() {
     session$sendCustomMessage("updateFileProgress", list(
       value = 100,
       detail = "Done",
@@ -615,22 +617,58 @@ shinyServer(function(input, output, session) {
       close = TRUE
     ))
     closeAlert()
+  }
+
+  show_empty_archive_alert_if_needed <- function() {
     empty_zips <- emptyArchives()
-    if (length(empty_zips) > 0) {
-      shinyalert(
-        title = empty_archive_warning_html(empty_zips),
-        closeOnEsc = TRUE,
-        closeOnClickOutside = TRUE,
-        size = "m",
-        html = TRUE,
-        type = "",
-        showConfirmButton = TRUE,
-        confirmButtonText = "OK",
-        confirmButtonCol = "#004192",
-        showCancelButton = FALSE,
-        animation = TRUE,
-        imageUrl = ""
-      )
+    if (length(empty_zips) == 0) return(invisible(NULL))
+    shinyalert(
+      title = empty_archive_warning_html(empty_zips),
+      closeOnEsc = TRUE,
+      closeOnClickOutside = TRUE,
+      size = "m",
+      html = TRUE,
+      type = "",
+      showConfirmButton = TRUE,
+      confirmButtonText = "OK",
+      confirmButtonCol = "#004192",
+      showCancelButton = FALSE,
+      animation = TRUE,
+      imageUrl = ""
+    )
+  }
+
+  # Upload while already on Plots: close the blocking Processing modal as soon as
+  # files() is ready, then open the next reactive flush for summary/thresholds/
+  # plots so the small Plots progress window can show real stages.
+  observeEvent(files(), {
+    if (is.null(files())) {
+      plots_upload_gate(TRUE)
+      return(invisible(NULL))
+    }
+    on_plots <- isTRUE(isolate(input$navbar) == "Plots")
+    if (on_plots) {
+      plots_upload_gate(FALSE)
+      close_upload_processing_modal()
+      show_empty_archive_alert_if_needed()
+      # Next flush: Plots tab starts its progress panel; df_list() is gated
+      # until then so this close message can reach the browser first.
+      session$onFlushed(function() {
+        plots_upload_gate(TRUE)
+      }, once = TRUE)
+    } else {
+      plots_upload_gate(TRUE)
+    }
+  }, ignoreNULL = FALSE, ignoreInit = TRUE, priority = 200)
+
+  # Close the upload/Processing modal once the Sessions table is ready
+  # (Sessions tab path — on Plots we already closed after read_files).
+  # Use shinyalert::closeAlert() — client swal.close() does not dismiss these modals.
+  observeEvent(summary_table(), {
+    req(files())
+    if (!isTRUE(isolate(input$navbar) == "Plots")) {
+      close_upload_processing_modal()
+      show_empty_archive_alert_if_needed()
     }
   }, ignoreNULL = TRUE, ignoreInit = TRUE)
 

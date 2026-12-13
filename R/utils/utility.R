@@ -1058,15 +1058,6 @@ apply_direct_png_theme <- function(plot,
       strip.text = ggplot2::element_text(size = sizes$strip, lineheight = lineheight_multiplier),
       plot.caption = ggplot2::element_text(size = sizes$caption, lineheight = lineheight_multiplier)
     )
-  if (color_rsvp_large_text) {
-    png_plot <- png_plot + ggplot2::theme(
-      legend.key.size = grid::unit(6, "mm"),
-      legend.key.height = grid::unit(8, "mm"),
-      legend.key.width = grid::unit(8, "mm"),
-      legend.spacing.y = grid::unit(4, "pt")
-    )
-  }
-
   for (layer_idx in seq_along(png_plot$layers)) {
     geom <- png_plot$layers[[layer_idx]]$geom
     if (inherits(geom, "GeomText") || inherits(geom, "GeomLabel") ||
@@ -1128,10 +1119,20 @@ apply_direct_png_theme <- function(plot,
     attr(png_plot, "color_rsvp_plot") <- TRUE
   }
 
-  # Color-RSVP panels are absolute 3 cm/decade. The default Plots PNG theme
-  # (subtitle ~36, legend ~20, GeomText ×2) is calibrated for larger canvases
-  # and makes fonts/points look blown up — restore screen-sized text and N=.
-  if (is_color_rsvp && !color_rsvp_large_text) {
+  # Color-RSVP log panels (3 cm/decade) need shrunk type after the Plots PNG
+  # theme. Hue XY / equiluminance set color_rsvp_large_text and keep the same
+  # Plots PNG sizes as ordinary scatter/violin plots — do not shrink them.
+  if (is_color_rsvp && isTRUE(color_rsvp_large_text)) {
+    # Tighten legend row packing only; leave subtitle/axis/legend text sizes
+    # from the Plots PNG theme (subtitle ~36, axis ~20–28, legend ~20).
+    png_plot <- png_plot + ggplot2::theme(
+      legend.key.spacing.y = grid::unit(0, "pt"),
+      legend.spacing.y = grid::unit(2, "pt"),
+      plot.title = ggplot2::element_text(size = 9, hjust = 0),
+      plot.title.position = "plot",
+      plot.subtitle.position = "plot"
+    )
+  } else if (is_color_rsvp && !color_rsvp_large_text) {
     png_plot <- png_plot + ggplot2::theme(
       plot.title = ggplot2::element_text(size = 9, hjust = 0),
       plot.subtitle = ggplot2::element_text(size = 16, hjust = 0, lineheight = 1.05),
@@ -1161,6 +1162,7 @@ apply_direct_png_theme <- function(plot,
     if (exists("color_rsvp_participant_legend_theme", mode = "function")) {
       png_plot <- png_plot + color_rsvp_participant_legend_theme()
     }
+    # Undo the generic ×2 PNG text boost for N= / annotations.
     for (layer_idx in seq_along(png_plot$layers)) {
       geom <- png_plot$layers[[layer_idx]]$geom
       if (!(inherits(geom, "GeomText") || inherits(geom, "GeomLabel") ||
@@ -1168,7 +1170,6 @@ apply_direct_png_theme <- function(plot,
             inherits(geom, "GeomLabelRepel"))) {
         next
       }
-      # Undo the generic ×2 PNG text boost for N= / annotations.
       for (slot in c("aes_params", "geom_params")) {
         size <- png_plot$layers[[layer_idx]][[slot]]$size
         size_num <- if (length(size) == 1) suppressWarnings(as.numeric(size)) else NA_real_

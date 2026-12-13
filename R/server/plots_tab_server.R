@@ -1045,8 +1045,10 @@ register_plots_tab_server <- function(output,
     }
     plotsProgressStartedForContentGen(content_gen)
     # Show immediately on Plots even while df_list()/threshold still cooking;
-    # otherwise the tab looks broken for a long silent wait.
-    if (is.null(isolate(df_list()))) {
+    # otherwise the tab looks broken for a long silent wait. Prefer a concrete
+    # stage once thresholds exist so the panel is not stuck on "Preparing…".
+    df_now <- tryCatch(isolate(df_list()), error = function(e) NULL)
+    if (is.null(df_now)) {
       start_plots_progress("Preparing plots …")
     } else {
       start_plots_progress("Plotting correlation matrices …")
@@ -2345,9 +2347,8 @@ register_plots_tab_server <- function(output,
                 plot_to_save <- if (is_placeholder_plot(plot_obj)) {
                   plot_obj
                 } else if (is_color_rsvp) {
-                  # Color RSVP equiluminance violin: same theme path as scatter
-                  # Color RSVP plots (not the generic violin plt_theme).
-                  plot_to_save <- plot_obj
+                  # Color RSVP equiluminance: same scatter-tab theme as hue XY.
+                  plot_to_save <- apply_plt_theme_scatter(plot_obj)
                   if (exists("color_rsvp_title_offset_theme", mode = "function")) {
                     plot_to_save <- plot_to_save + color_rsvp_title_offset_theme()
                   }
@@ -2385,8 +2386,9 @@ register_plots_tab_server <- function(output,
                   width_in = violin_w,
                   height_in = violin_h,
                   disp_w = violin_disp_w,
+                  # Color RSVP equiluminance: same PNG text path as scatter plots.
                   text_scale = if (is_color_rsvp) 1 else 1.4,
-                  scale_axis_text = !is_color_rsvp,
+                  scale_axis_text = TRUE,
                   limitsize = FALSE
                 )
                 mark_stage_rendered(
@@ -2455,7 +2457,7 @@ register_plots_tab_server <- function(output,
             violin_h <- as.numeric(violin_h[1])
           }
           plot_to_save <- if (is_color_rsvp) {
-            plot_to_save <- plot_obj
+            plot_to_save <- apply_plt_theme_scatter(plot_obj)
             if (exists("color_rsvp_title_offset_theme", mode = "function")) {
               plot_to_save <- plot_to_save + color_rsvp_title_offset_theme()
             }
@@ -2488,7 +2490,7 @@ register_plots_tab_server <- function(output,
             height_in = violin_h,
             disp_w = violin_disp_w,
             text_scale = if (is_color_rsvp) 1 else 1.4,
-            scale_axis_text = !is_color_rsvp,
+            scale_axis_text = TRUE,
             limitsize = FALSE
           )
         }
