@@ -630,8 +630,10 @@ color_rsvp_scale_color <- function(levels = NULL) {
   if (is.null(levels) || length(levels) == 0) {
     levels <- color_rsvp_color_levels
   }
-  # White → empty black circle in the color legend; others → solid disks.
+  # White → empty black circle (⭘) in the color legend, with no line through
+  # it; others → solid disks.
   guide_shapes <- ifelse(levels == "White", color_rsvp_white_shape, 16L)
+  guide_linetypes <- ifelse(levels == "White", 0L, 1L)
   ggplot2::scale_color_manual(
     values = color_rsvp_palette(levels),
     breaks = levels,
@@ -640,6 +642,7 @@ color_rsvp_scale_color <- function(levels = NULL) {
     guide = ggplot2::guide_legend(
       override.aes = list(
         shape = guide_shapes,
+        linetype = guide_linetypes,
         size = 3,
         stroke = 0.9,
         fill = "white",
@@ -657,12 +660,13 @@ color_rsvp_geom_points <- function(d, size = 2.8) {
   if (nrow(d_other) > 0) {
     layers[[length(layers) + 1L]] <- ggplot2::geom_point(data = d_other, size = size)
   }
+  # White keeps the mapped color (black in the palette) so this layer draws
+  # the White legend key; the other layer has no White rows.
   if (nrow(d_white) > 0) {
     layers[[length(layers) + 1L]] <- ggplot2::geom_point(
       data = d_white,
       size = size,
       shape = color_rsvp_white_shape,
-      color = "black",
       stroke = 0.9
     )
   }
@@ -1397,7 +1401,7 @@ plot_color_speed_normalized_geomean_binned <- function(data_list, summary_list =
     ggplot2::coord_fixed(ratio = 1, xlim = xlim, ylim = ylim, expand = FALSE) +
     ggplot2::annotation_logticks(sides = "lb") +
     ggplot2::labs(
-      subtitle = "threshold-normalized contrast",
+      subtitle = "RSVP reading speed vs.\nthreshold-normalized contrast",
       x = "Threshold-normalized contrast",
       y = "RSVP speed (word/min)"
     ) +
@@ -1929,10 +1933,37 @@ color_rsvp_hue_factor <- function(d) {
   d
 }
 
-color_rsvp_facet_experiment <- function(experiments) {
-  n <- length(unique(as.character(experiments[!is.na(experiments) & nzchar(as.character(experiments))])))
-  if (n < 2) return(NULL)
-  ggplot2::facet_wrap(~ experiment)
+# All uploaded archives in one panel: one point per person and color.
+# A person who set a color in several sessions (or archives) gets the mean
+# chromaticity x, y and the geometric mean luminance Y of those settings.
+color_rsvp_settings_per_person <- function(d) {
+  if (is.null(d) || nrow(d) == 0) return(d)
+  d %>%
+    dplyr::group_by(person_id, text_color) %>%
+    dplyr::summarize(
+      participant = dplyr::first(participant),
+      prolific_id = dplyr::first(prolific_id),
+      experiment = paste(sort(unique(as.character(experiment))), collapse = ", "),
+      n_sessions = dplyr::n(),
+      x = mean(x, na.rm = TRUE),
+      y = mean(y, na.rm = TRUE),
+      Y = if (all(is.finite(Y) & Y > 0)) exp(mean(log(Y))) else mean(Y, na.rm = TRUE),
+      .groups = "drop"
+    )
+}
+
+# Padded limits for a linear x-y plot drawn at the same physical scale on
+# both axes (0.1 is the same number of cm horizontally and vertically).
+color_rsvp_equal_xy_limits <- function(x, y, pad_frac = 0.06, min_span = 0.1) {
+  pad_range <- function(v) {
+    v <- v[is.finite(v)]
+    r <- range(v)
+    span <- max(diff(r), min_span)
+    mid <- mean(r)
+    half <- span / 2 * (1 + 2 * pad_frac)
+    c(mid - half, mid + half)
+  }
+  list(x = pad_range(x), y = pad_range(y))
 }
 
 # Professor:
@@ -1942,17 +1973,24 @@ color_rsvp_facet_experiment <- function(experiments) {
 # Context: each person sets red, green, blue, and yellow at the start
 # ("Set unique …"). The saved color is adjustToUniqueHueMeanColorRGBA,
 # converted with srgb_to_xyY. Point color is that hue. Point shape is the
-# person. Each experiment is its own panel, so a day has four points per
-# person. A hue far from the cluster is a candidate for the odd reading-speed
-# means.
+# person. All archives share one panel with four points per person (repeat
+# settings averaged), and N counts people. x and y use the same cm per unit.
+# A hue far from the cluster is a candidate for the odd reading-speed means.
 plot_color_rsvp_unique_hue_xy <- function(data_list, summary_list = NULL) {
   d <- color_rsvp_saved_color_settings(data_list, "hue")
   if (nrow(d) == 0) return(NULL)
+  d <- color_rsvp_settings_per_person(d)
   d <- color_rsvp_hue_factor(d)
   color_levels <- attr(d, "color_levels")
-  d <- d %>% dplyr::filter(!is.na(text_color))
+  d <- d %>% dplyr::filter(!is.na(text_color), is.finite(x), is.finite(y))
   if (nrow(d) == 0) return(NULL)
   n_part <- color_rsvp_n_participants(d)
+  lims <- color_rsvp_equal_xy_limits(d$x, d$y)
+  # Longer side 5.6 in; grow both sides together if the shorter is under 3 in.
+  in_per_unit <- max(
+    5.6 / max(diff(lims$x), diff(lims$y)),
+    3 / min(diff(lims$x), diff(lims$y))
+  )
   p <- ggplot2::ggplot(
     d,
     ggplot2::aes(x = x, y = y, color = text_color, shape = participant)
@@ -1961,16 +1999,22 @@ plot_color_rsvp_unique_hue_xy <- function(data_list, summary_list = NULL) {
     color_rsvp_n_annotation(n_part) +
     color_rsvp_scale_color(color_levels) +
     color_rsvp_shape_scale(d$participant, point_size = 3.5) +
+    ggplot2::scale_x_continuous(breaks = seq(0, 1, by = 0.1)) +
+    ggplot2::scale_y_continuous(breaks = seq(0, 1, by = 0.1)) +
+    ggplot2::coord_fixed(ratio = 1, xlim = lims$x, ylim = lims$y, expand = FALSE) +
     ggplot2::labs(
       subtitle = "Unique hue chromaticity",
       x = "CIE x",
       y = "CIE y"
     ) +
     color_rsvp_theme()
-  facet <- color_rsvp_facet_experiment(d$experiment)
-  if (!is.null(facet)) p <- p + facet
   # Same Color RSVP theme/sizing path as the log plots; not the hue table theme.
-  color_rsvp_tag_linear_panel(p, panel_w = 5.6, panel_h = 5.2, n_legend = n_part)
+  color_rsvp_tag_linear_panel(
+    p,
+    panel_w = diff(lims$x) * in_per_unit,
+    panel_h = diff(lims$y) * in_per_unit,
+    n_legend = n_part
+  )
 }
 
 # Professor:
@@ -2052,10 +2096,11 @@ plot_color_rsvp_unique_hue_table <- function(data_list, summary_list = NULL) {
 # Y is relative luminance from srgb_to_xyY (0 black, 1 white) on the last
 # adjustToEquiluminanceTestColorRGBA. Vertical axis is log10(Y). Individual
 # points stay overlaid (participant shape) so outliers remain visible.
-# A second day is a separate panel.
+# All archives share one panel, one point per person and color.
 plot_color_rsvp_equiluminance_y <- function(data_list, summary_list = NULL) {
   d <- color_rsvp_saved_color_settings(data_list, "equiluminance")
   if (nrow(d) == 0) return(NULL)
+  d <- color_rsvp_settings_per_person(d)
   d <- color_rsvp_hue_factor(d)
   color_levels <- attr(d, "color_levels")
   d <- d %>%
@@ -2108,14 +2153,9 @@ plot_color_rsvp_equiluminance_y <- function(data_list, summary_list = NULL) {
       y = "Luminance Y"
     ) +
     color_rsvp_theme()
-  facet <- color_rsvp_facet_experiment(d$experiment)
-  if (!is.null(facet)) p <- p + facet
   # Log y, but shown in the violin tab: scatter-tab text, not 3 cm/decade.
-  p <- color_rsvp_tag_panel_size(
-    p, ylim = ylim, n_cat_x = length(color_levels), n_legend = n_part
-  )
-  attr(p, "color_rsvp_large_text") <- TRUE
-  p
+  # Wide enough for the full title at the large-text size.
+  color_rsvp_tag_linear_panel(p, panel_w = 6.6, panel_h = 4.4, n_legend = n_part)
 }
 
 plot_color_transparency_plots <- function(data_list, summary_list = NULL) {

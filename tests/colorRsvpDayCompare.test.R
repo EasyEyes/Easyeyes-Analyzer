@@ -132,6 +132,22 @@ plots <- list(
   plot_color_rsvp_equiluminance_y(data_list)
 )
 stopifnot(all(vapply(plots, inherits, logical(1), "ggplot")))
+# Archives share one panel; the person in both archives counts once.
+hue_d <- plots[[3]]$data
+lum_d <- plots[[5]]$data
+stopifnot(
+  is.null(plots[[3]]$facet$params$facets),
+  nrow(hue_d) == 2L,
+  color_rsvp_n_participants(hue_d) == 2L,
+  hue_d$n_sessions[hue_d$person_id == "66cb2e0bd2169db778550269"] == 2L,
+  color_rsvp_n_participants(lum_d) == 2L
+)
+hue_built <- ggplot2::ggplot_build(plots[[3]])$layout$panel_params[[1]]
+stopifnot(abs(
+  attr(plots[[3]], "color_rsvp_panel_w_in") / diff(hue_built$x.range) -
+    attr(plots[[3]], "color_rsvp_panel_h_in") / diff(hue_built$y.range)
+) < 1e-9)
+
 tab <- attr(plots[[4]], "hue_table")
 stopifnot(
   nrow(tab) == 3L,
