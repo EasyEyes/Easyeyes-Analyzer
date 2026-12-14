@@ -21,9 +21,11 @@ languagesTabServer <- function(id,
 
     style_language_plot <- function(p) {
       if (is.null(p)) return(NULL)
-      experiments <- unique(as.character(experiment_names()))
-      experiments <- experiments[!is.na(experiments) & nzchar(experiments)]
-      p + ggplot2::labs(title = paste(experiments, collapse = ", ")) + plt_theme
+      title <- format_experiment_names_for_title(experiment_names())
+      if (is.null(title) || !nzchar(title)) {
+        return(p + plt_theme)
+      }
+      p + ggplot2::labs(title = title) + plt_theme
     }
 
     # Reactive plots ---------------------------------------------------------

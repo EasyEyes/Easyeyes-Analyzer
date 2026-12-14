@@ -145,17 +145,28 @@ font_comparison_axis_label <- function(fonts) {
   ifelse(fonts == "AgoesaDisplayRegular", "Agoesa", fonts)
 }
 
-# Helper function to add experiment name to plot title
+# Display label for plot titles: all uploaded experiment names, sorted.
+format_experiment_names_for_title <- function(experiment_names) {
+  if (is.null(experiment_names) || length(experiment_names) == 0) {
+    return(NULL)
+  }
+  names <- unique(as.character(experiment_names))
+  names <- names[!is.na(names) & nzchar(names)]
+  if (length(names) == 0) {
+    return(NULL)
+  }
+  # Remove trailing underscore used in some filename prefixes
+  names <- gsub("_$", "", sort(names))
+  paste(names, collapse = ", ")
+}
+
+# Helper function to add experiment name(s) to plot title
 add_experiment_title <- function(plot, experiment_name) {
-  short_name <- get_short_experiment_name(experiment_name)
-  
+  short_name <- format_experiment_names_for_title(experiment_name)
+
   if (is.null(plot) || is.null(short_name) || short_name == "") {
     return(plot)
   }
-
- 
-  # Remove trailing underscore for title display
-  short_name <- gsub("_$", "", short_name)
 
   # Native-font legend patchwork: title panel is first (experiment name above
   # measure subtitle); do not attach labs(title=) to the scatter panel or it
@@ -562,14 +573,19 @@ is_placeholder_plot <- function(plot) {
   return(FALSE)
 }
 
-# Helper function to get a short experiment name for filenames
+# Helper function to get a short experiment name for filenames.
 # If multiple experiments, pick the alphabetically first one
+# (plot titles use format_experiment_names_for_title instead).
 get_short_experiment_name <- function(experiment_names) {
-  if (length(experiment_names) == 0) {
+  if (is.null(experiment_names) || length(experiment_names) == 0) {
     return(NULL)
   }
-  
-  return(sort(experiment_names)[1])
+  names <- as.character(experiment_names)
+  names <- names[!is.na(names) & nzchar(names)]
+  if (length(names) == 0) {
+    return(NULL)
+  }
+  sort(names)[1]
 }
 
 get_stats_label <- function(data, needSlope, needCorr) {
@@ -1536,11 +1552,15 @@ handle_plot_error <- function(e, plot_id, experiment_names = NULL, plot_subtitle
     ) +
     plt_theme
   
-  # Add title if experiment_names function is provided
+  # Add title if experiment_names are provided
   if (!is.null(experiment_names)) {
     tryCatch({
-      title_text <- experiment_names
-      error_plot <- error_plot + labs(title = title_text, subtitle = plot_subtitle)
+      title_text <- format_experiment_names_for_title(experiment_names)
+      if (is.null(title_text) || !nzchar(title_text)) {
+        error_plot <- error_plot + labs(subtitle = plot_subtitle)
+      } else {
+        error_plot <- error_plot + labs(title = title_text, subtitle = plot_subtitle)
+      }
     }, error = function(title_error) {
       error_plot <<- error_plot + labs(title = "Error getting experiment names", subtitle = plot_subtitle)
     })
