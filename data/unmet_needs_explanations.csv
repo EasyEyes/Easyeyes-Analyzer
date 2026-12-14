@@ -554,8 +554,100 @@ external
 builtInOrExternal
 NOTE. This parameter merely sets a minimum. The participant is allowed to have more cameras (built-in and external) than specified in this need statement.
 TO THE SCIENTIST RECRUITING ONLINE: After compiling your study, copy the Device Compatibility statement from the Compiler page into your _online2Description to inform online participants in advance of all compatibility requirements. Prolific requires this, and, in any case, it's a good practice."
+_needColorFloat16Bool,"_needColorFloat16Bool (default FALSE). Float16 precision. 
+
+⚠️ In limited testing, this feature seems to be very compute-intensive. (Our testing combined _needColorFloat16Bool and _screenDitherBool.) Computers with only 2 cores seemed to become overwhelmed and crash. Suggest setting _needProcessorCoresMinimum to 6. We're still figuring out what's a reliable minimum.
+
+⚠️ When _needColorFloat16Bool and/or _screenDitherBool is enabled, intrinsically colored fonts (OpenType COLRv1 color font format) lose their intrinsic color and instead are controlled by fontColorRGBA. For example, try Google font Bungee Spice or Nabla.
+
+Both use the OpenType COLRv1 color font format. Condensed
+
+IMPLEMENTATION. Implementation was harder than for _needColorSpace. There were three 8-bit chokepoints in the render path (places where a color value is quantized to 8 bits per channel), and screenFloat16Bool bypasses  all three. The backbuffer itself becomes RGBA16F via gl.drawingBufferStorage. 
+
+Requires Chromium 122+. We should check for the needed browser features to support float16. We should check for the specific capability that we need, so that we'll support new browsers that support float16 as soon as they're released.
+
+1. PIXI's intermediate filter textures default to 8-bit, which would silently re-quantize anything passing through the filter. We overcome that by re-type them to HALF_FLOAT. 
+
+2. The other two bottlenecks are in color rendering of text and background. Text had two independent quantizations. The first text quantizaton is in JavaScript. PsychoJS's Color keeps full-precision floats internally: parsing """"rgb(127.755,...)"""" gives _rgb = [0.50100, ...] exactly. However, the .hex getter throws that away, so 0.501 and 0.5029 both become 128 and are indistinguishable from then on. 
+
+3. The second text quantization is on the rasterization canvas, which is unfixable by the obvious route. PIXI v6 doesn't draw glyphs in WebGL. It draws them on a JavaScript 2D canvas and uploads the result as a texture, and a 2D canvas backing store is 8 bits per channel RGBA. So even if we fixed the JavaScript side by passing a higher-precision CSS string like rgb(127.755 127.755 127.755), the canvas would quantize it straight back to 128.
+
+We bypass these obstacles by rasterizing the glyph in pure white and carry the color separately. White is (255, 255, 255), which is exactly representable, so nothing is lost. Thus the texture holds only coverage, the antialiasing alpha describing what fraction of each pixel the glyph shape occupies. Coverage is geometric, not a color quantity. The real color arrives as a Float32Array uniform straight into the shader and never touches a canvas. A nice side effect is that, since the glyph texture is now color-independent, changing a stimulus color no longer requires re-rasterizing the text. It's just a uniform write. The background needs the same treatment for the same reason. It's drawn as a full-screen white quad inside the root container, tinted by the same float-color filter used for text, which both keeps the color at full precision and puts the background inside the dithered subtree."
 _needColorimeterBool,"🕑 _needColorimeterBool (default FALSE) requires a Cambridge Research Systems Ltd. ColorCAL Colorimeter attached to a USB port. 
 https://www.crsltd.com/tools-for-vision-science/light-measurement-display-calibation/colorcal-mkii-colorimeter/"
+_needColorManagementBool,"_needColorManagementBool (default TRUE) declares device incompatibility unless the browser supports ICC color management. Then enables color management of font color. (EasyEyes currently supports full color, with 10-bit accuracy, only for fonts.)
+
+NOTE: ChaptGPT says that all the major browsers support ICC color management. EasyEyes still tests for it since there are various niche browsers on various OSes (including Linux and Android), and some may not support it.
+
+ADVICE FROM CHATGPT ON TESTING FOR ICC COLOR MANAGEMENT
+
+Unfortunately, there is no standard JavaScript API that tells you whether the browser is applying the monitor’s ICC profile. However, EasyEyes can test whether the browser performs ICC color conversions correctly.
+
+There are three distinct questions.
+
+Capability                  Automatically
+                            testable?
+
+• Browser recognizes 
+embedded ICC profiles       Yes 
+
+• Browser correctly 
+converts between color 
+spaces                      Yes, for tested 
+                            conversions
+
+• Browser applies the 
+monitor’s actual ICC 
+profile                     No reliable 
+                            direct test
+
+Recommended test for EasyEyes
+
+Create a tiny PNG image containing a uniform gray with RGB values [128, 128, 128], embedding a linear-sRGB ICC profile.
+
+Draw it onto an ordinary sRGB canvas and read back the pixel.
+
+Correct ICC conversion should produce [188, 188, 188].
+
+Ignoring the ICC profile should produce [128, 128, 128].
+
+async function supportsICC() {
+  try {
+    const img = new Image();
+    img.src = ""linear-srgb-gray128.png"";
+    await img.decode();
+    const canvas = document.createElement(""canvas"");
+    canvas.width = canvas.height = 1;
+    const ctx = canvas.getContext(""2d"", {
+      colorSpace: ""srgb""
+    });
+    ctx.drawImage(img, 0, 0);
+    const [r, g, b] =
+      ctx.getImageData(0, 0, 1, 1).data;
+    return [r, g, b].every(v => Math.abs(v - 188) <= 2);
+  } catch {
+    return null;
+  }
+}
+
+The PNG should contain only the embedded ICC profile as color metadata, avoiding alternative gamma or color-space declarations.
+
+The limitation
+
+getImageData() reads the underlying canvas pixels, before the final conversion to the physical display. The browser's conversion from canvas colors to monitor colors occurs downstream. MDN
+
+For your experiments, I would record three variables:
+
+supportsICCInputBool
+supportsFloat16RenderingBool
+supportsP3Bool
+
+I would deliberately call the first variable supportsICCInputBool, because passing this test establishes only the input side of color management.
+
+The capability you most care about — correct conversion from specified sRGB stimuli to the participant's monitor RGB values — remains inaccessible to direct verification by an ordinary web app."
+_needColorSpace,"_needColorSpace (default srgb) selects the color space (srgb or display-p3) of the Canvas used by PIXIJS.
+Color space tagging. Browsers color-manage any tagged canvas, converting the drawing buffer to the display's ICC profile at composite time. WebGL buffers are tagged sRGB by default; setting gl.drawingBufferColorSpace = """"display-p3"""" re-tags the buffer so its numeric values are read as Display-P3 coordinates instead. Achromatic values (R=G=B) are identical in both spaces, so grayscale experiments are unaffected.
+TO BE SURE OF sRGB COVERAGE, REQUIRE P3. ChaptGPT says that in November 2026, LaptopMedia reported that 10 of 31 laptops they had tested during the preceding six months covered only 50–57% of sRGB (measured in CIE 1976 coordinates). The other 21 covered 97–100%. A tricky way of being sure of sRGB coverage would be to require P3 coverage (a superset of sRGB), which apparently is accurately reported."""
 _needComputerSurveyBool,"_needComputerSurveyBool (default TRUE) if TRUE then the Device Compatibility page asks the participant to identify the computer's model name and number, and proceeds. In a typical use, there is no calibration and no other data collection."
 _needCookiesBool,"🕑 _needCookiesBool (default TRUE) requires cookie support in the browser. Most browsers allow the user to block or enable cookies. Some parts of EasyEyes (e.g. _participantIDPutBool) use cookies, and won't run if cookies are blocked. If _needCookiesBool==TRUE and cookies are blocked, the Device Compatibility page alerts the participant, who is allowed to proceed if they enable cookies. Otherwise they cannot proceed beyond the Device Compatibility page, and they are asked to return the study to Prolific."
 _needDeviceType,"⭑ _needDeviceType (default desktop) is a comma-separated list of compatible devices types. Note that ""desktop"" includes laptops. Anything not listed is deemed incompatible. If incompatible, we reject by issuing a fatal explanatory error message to the participant (asking Prolific participants to ""return"" this study), which ends the session before asking for consent. NOTE: The value ""all"" is not yet implemented. 
@@ -1002,7 +1094,9 @@ Color space tagging. Browsers color-manage any tagged canvas, converting the dra
 TO BE SURE OF sRGB COVERAGE, REQUIRE P3. ChaptGPT says that in November 2026, LaptopMedia reported that 10 of 31 laptops they had tested during the preceding six months covered only 50–57% of sRGB (measured in CIE 1976 coordinates). The other 21 covered 97–100%. A tricky way of being sure of sRGB coverage would be to require P3 coverage (a superset of sRGB), which apparently is accurately reported."
 _screenDitherBool,"_screenDitherBool (default FALSE). Spatiotemporal dithering, using the noisy-bit method of Rémy Allard and Jocelyn Faubert (2008). Even with a perfect float pipeline internally, the panel is usually 8-bit, so the smallest step we can present is 1/255. (Note, as of 2026, new panels are more often 10-bit.)  The method adds ±0.5 LSB of uniform noise to every pixel on every frame, immediately before the hardware quantizes, so the expected output equals the requested value instead of snapping to a bin center. No pixel on any frame carries more than 8 bits; what changes is the average, and the visual system integrates over both space and time. That buys roughly 2 to 3 effective extra bits at 60 Hz, paid for with a little added noise.
 
-⚠️ In limited testing, this feature seems to be very compute-intensive. Computers with only 2 cores seemed to become overwhelmed and crash. Suggest setting _needProcessorCoresMinimum to at least 4 or 6. We're still figuring out what's a reliable minimum.
+⚠️ In limited testing, this feature seems to be very compute-intensive. (Our testing combined _needColorFloat16Bool and _screenDitherBool.) Computers with only 2 cores seemed to become overwhelmed and crash. Suggest setting _needProcessorCoresMinimum to at least 4 or 6. We're still figuring out what's a reliable minimum.
+
+⚠️ When _needColorFloat16Bool and/or _screenDitherBool is enabled, intrinsically colored fonts (OpenType COLRv1 color font format) lose their intrinsic color and instead are controlled by fontColorRGBA. For example try Google font Bungee Spice or Nabla.
 
 Implementation is a single full-screen shader pass on the root container, so it runs last before the backbuffer, and Window.render() advances the noise seed on every flip (a frozen frame measures 8 bits no matter what the shader does). Unlike screenFloat16Bool, it needs no particular browser or hardware. 
 
@@ -1100,8 +1194,14 @@ adjustWith,"adjustWith (default ""slider, arrowKeys"") specifies which controls 
 = slider, arrowKeys = Use both.
 
 IMPLEMENTATION. Without the slider, we need another way for the participant using arrow keys to know when they've hit an end of the range. One possibility would be to display a text message saying they’re at the end of the range. I prefer a more graphical solution. Slightly above or below where the slider would be, we can display a message, as shown below. If necessary, to make it more obvious, the disabled key could beep each time it's pressed.
+
+EE_AdjustByPressingLeftOrRightArrow
 Adjust by pressing ◀ or ▶.
+
+EE_AdjustByPressingLeftArrow
 Adjust by pressing ◀.
+
+EE_AdjustByPressingRightArrow
 Adjust by pressing ▶."
 block,"⭑ The block number (no default) is required in every condition. The first condition (column C) must have block==1. After the first condition, each successive condition (column) rightward must have the same block number as the one preceding it, or increased by +1.
 
@@ -1275,6 +1375,8 @@ fontColorFlankersRGBA,"🕑 fontColorFlankersRGBA (default empty) is ignored whe
 fontColorRGBA,"⭑ fontColorRGBA (default 0, 0, 0, 1 i.e. black) accepts TWO kinds of argument, EITHER a comma-separated list of four numbers RGBA (each ranging from 0 to 1) that specify font color, OR the name of a color variable, e.g. ""RedUniEq"", which holds the four RGBA numbers. The four numbers are ""RGB"", the red, green, and blue channels, and ""A"" which sets opacity (0 to 1). 0, 0, 0, 1 is black and 1, 1, 1, 1 is white.  Use screenColorRGBA to control the background color. The ColorRGBA controls include fontColorRGBA, fontTransparency, instructionFontColorRGBA, markingColorRGBA, screenColorRGBA, and targetColorRGBA. 
 
 ACCURACY. Color management is always used. You can obtain at least 10-bit accuracy by setting screenFloat16Bool=TRUE and screenDitherBool=TRUE. Also set _needCPUCores = 4 or more.
+
+⚠️ When _needColorFloat16Bool and/or _screenDitherBool is enabled, intrinsically colored fonts (OpenType COLRv1 color font format) lose their intrinsic color and instead are controlled by fontColorRGBA. For example, try Google font Bungee Spice or Nabla.
 
 WHEN ENTERING SEVERAL NUMBERS IN ONE CELL, WE SUGGEST BEGINNING WITH A SPACE, AND PUTTING A SPACE AFTER EVERY COMMA. THIS PREVENTS EXCEL FROM MISINTERPRETING THE STRING AS A SINGLE NUMBER. IN EUROPE THEY OFTEN USE COMMA AS THE DECIMAL SEPARATOR. EXCEL PREFERS TO INTERPRET WHAT YOU WROTE AS ONE NUMBER, AND IT MAY INTERPRET YOUR COMMA SEPARATOR AS A COMMA DECIMAL IN ORDER TO READ YOUR TEXT AS ONE NUMBER."
 fontContextualAlternativesBool,"🕑 fontContextualAlternativesBool (default FALSE) will implement the OpenType feature called ""contextual alternatives"", which is either on or off. It is not yet implemented. We have a Trello card for it. 
