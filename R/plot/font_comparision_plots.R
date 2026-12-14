@@ -42,34 +42,34 @@ plot_font_comparison <- function(df_list, font_colors_map = NULL) {
   # Extract data for each measure
   crowding_data <- df_list$crowding %>%
     mutate(measure = 10^log_crowding_distance_deg) %>%
-    select(participant, font, measure)
+    select(participant, font, measure, any_of("phase"))
   
   rsvp_data <- df_list$rsvp %>%
     mutate(measure = 10^block_avg_log_WPM) %>%
-    select(participant, font, measure)
+    select(participant, font, measure, any_of("phase"))
   
   reading_data <- df_list$reading %>%
     mutate(measure =  10^log_WPM) %>%
-    select(participant, font, measure)
+    select(participant, font, measure, any_of("phase"))
   
   acuity_data <- df_list$acuity %>%
     mutate(measure = 10^questMeanAtEndOfTrialsLoop) %>%
-    select(participant, font, measure)
+    select(participant, font, measure, any_of("phase"))
   
   comfort_data <- df_list$comfort %>%
     mutate(measure = questionAndAnswerResponse) %>%
     filter(!is.na(measure)) %>%
-    select(participant, font, measure)
+    select(participant, font, measure, any_of("phase"))
   
   beauty_data <- df_list$beauty %>%
     mutate(measure = questionAndAnswerResponse) %>%
     filter(!is.na(measure)) %>%
-    select(participant, font, measure)
+    select(participant, font, measure, any_of("phase"))
   
   familiarity_data <- df_list$familiarity %>%
     mutate(measure = questionAndAnswerResponse) %>%
     filter(!is.na(measure)) %>%
-    select(participant, font, measure)
+    select(participant, font, measure, any_of("phase"))
 
   # ---- helper: dynamic y-limits from mean ± SE ----
   compute_y_limits <- function(df_summary, use_log) {
@@ -96,11 +96,31 @@ plot_font_comparison <- function(df_list, font_colors_map = NULL) {
                                use_geometric_mean = TRUE,
                                abbreviate_fonts = FALSE) {
     if (nrow(data) == 0) return(NULL)
+
+    # Each participant counts once per font (and phase): average their
+    # sessions / repeats first, then take mean ± SE across participants.
+    if (!"phase" %in% names(data)) data$phase <- ""
+    data <- data %>%
+      mutate(phase = ifelse(is.na(phase), "", as.character(phase))) %>%
+      filter(is.finite(measure), !use_geometric_mean | measure > 0) %>%
+      group_by(participant, font, phase) %>%
+      summarise(
+        measure = if (use_geometric_mean) exp(mean(log(measure))) else mean(measure),
+        .groups = "drop"
+      )
+    if (nrow(data) == 0) return(NULL)
+    by_phase <- any(data$phase %in% c("pre", "training", "post"))
+    if (by_phase) {
+      phase_levels <- c(pre = "Pre-test", post = "Post-test", training = "Training")
+      data <- data %>%
+        filter(phase %in% names(phase_levels)) %>%
+        mutate(phase = factor(unname(phase_levels[phase]), levels = unname(phase_levels)))
+    }
     
     # summary stats
     if (use_geometric_mean) {
       summary_data <- data %>%
-        group_by(font) %>%
+        group_by(font, phase) %>%
         summarise(stats = list(geometric_mean_se(measure)), .groups = "drop") %>%
         mutate(
           mean_val = map_dbl(stats, ~ .x["mean"]),
@@ -110,7 +130,7 @@ plot_font_comparison <- function(df_list, font_colors_map = NULL) {
         select(-stats)
     } else {
       summary_data <- data %>%
-        group_by(font) %>%
+        group_by(font, phase) %>%
         summarise(stats = list(ordinary_mean_se(measure)), .groups = "drop") %>%
         mutate(
           mean_val = map_dbl(stats, ~ .x["mean"]),
@@ -128,12 +148,12 @@ plot_font_comparison <- function(df_list, font_colors_map = NULL) {
 
     # add participant counts
     participant_counts <- data %>%
-      group_by(font) %>%
+      group_by(font, phase) %>%
       summarise(n_participants = n_distinct(participant), .groups = "drop")
-    summary_data <- left_join(summary_data, participant_counts, by = "font")
+    summary_data <- left_join(summary_data, participant_counts, by = c("font", "phase"))
 
          # ---- alphabetical font order ----
-     font_levels <- summary_data %>% arrange(font) %>% pull(font) %>% as.character()
+     font_levels <- summary_data %>% distinct(font) %>% arrange(font) %>% pull(font) %>% as.character()
      summary_data$font <- factor(summary_data$font, levels = font_levels)
 
     # colors from provided mapping; fallback if missing
@@ -243,6 +263,13 @@ plot_font_comparison <- function(df_list, font_colors_map = NULL) {
                             long  = unit(7, "pt"))
     } else {
       p <- p + scale_y_continuous(limits = y_limits, expand = c(0, 0))
+    }
+    if (by_phase) {
+      n_panels <- dplyr::n_distinct(summary_data$phase)
+      p <- p +
+        facet_wrap(~phase, nrow = 1, drop = TRUE) +
+        theme(strip.text = element_text(size = 12 * text_scale, color = "black"))
+      attr(p, "plots_display_width_in") <- max(8, 1 + n_panels * (0.9 * n_fonts + 1.2))
     }
     p
   }

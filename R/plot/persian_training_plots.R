@@ -41,7 +41,9 @@ read_persian_participant_status <- function(path = default_persian_status_path()
       code_key = character(),
       exclude = logical(),
       training_start = as.Date(character()),
-      training_end = as.Date(character())
+      training_end = as.Date(character()),
+      training_start_time = as.POSIXct(character(), tz = "UTC"),
+      training_end_time = as.POSIXct(character(), tz = "UTC")
     ))
   }
 
@@ -79,10 +81,31 @@ read_persian_participant_status <- function(path = default_persian_status_path()
     if (is.numeric(x)) return(as.Date(x, origin = "1899-12-30"))
     parsed <- lubridate::parse_date_time(
       as.character(x),
-      orders = c("ymd", "mdy", "dmy", "ymdHMS", "mdyHMS"),
+      orders = c("ymd", "mdy", "dmy", "ymdHMS", "ymdHM", "mdyHMS", "mdyHM"),
       quiet = TRUE
     )
     as.Date(parsed)
+  }
+
+  # Date + time of a training cell, read as the participant's local clock
+  # (same clock as the session file names). NA when the cell has no time.
+  as_excel_time <- function(x) {
+    out <- if (inherits(x, "POSIXt")) {
+      lubridate::force_tz(as.POSIXct(x), "UTC")
+    } else if (is.numeric(x)) {
+      as.POSIXct(round(x * 86400), origin = "1899-12-30", tz = "UTC")
+    } else {
+      lubridate::parse_date_time(
+        as.character(x),
+        orders = c("ymdHMS", "ymdHM", "mdyHMS", "mdyHM", "dmyHMS", "dmyHM"),
+        tz = "UTC",
+        quiet = TRUE
+      )
+    }
+    out <- as.POSIXct(out, tz = "UTC")
+    midnight <- !is.na(out) & format(out, "%H:%M:%S", tz = "UTC") == "00:00:00"
+    out[midnight] <- NA
+    out
   }
 
   as_exclude_flag <- function(x) {
@@ -102,10 +125,13 @@ read_persian_participant_status <- function(path = default_persian_status_path()
       code_key = normalize_persian_participant_code(`Participant Code`),
       exclude = vapply(Exclude, as_exclude_flag, logical(1)),
       training_start = as_excel_date(`First Training Session`),
-      training_end = as_excel_date(`Last Training Session`)
+      training_end = as_excel_date(`Last Training Session`),
+      training_start_time = as_excel_time(`First Training Session`),
+      training_end_time = as_excel_time(`Last Training Session`)
     ) %>%
     dplyr::select(
-      `Participant Code`, code_key, exclude, training_start, training_end
+      `Participant Code`, code_key, exclude, training_start, training_end,
+      training_start_time, training_end_time
     )
 }
 
@@ -165,6 +191,8 @@ build_persian_session_meta <- function(data_list,
     ParticipantCode = character(),
     code_key = character(),
     session_date = as.Date(character()),
+    session_start = as.POSIXct(character(), tz = "UTC"),
+    session_kind = character(),
     training_start = as.Date(character()),
     training_end = as.Date(character()),
     phase = character(),
@@ -183,27 +211,14 @@ build_persian_session_meta <- function(data_list,
     } else {
       NA_character_
     }
-    date_raw <- if ("date" %in% names(df)) {
-      persian_first_nonempty_chr(df$date)
-    } else {
-      NA_character_
-    }
-    session_dt <- if (is.na(date_raw) || !nzchar(date_raw)) {
-      as.Date(NA)
-    } else if (exists("parse_pavlovia_date", mode = "function")) {
-      as.Date(parse_pavlovia_date(date_raw))
-    } else {
-      as.Date(lubridate::parse_date_time(
-        date_raw,
-        orders = c("ymdHMS", "ymd", "mdyHMS"),
-        quiet = TRUE
-      ))
-    }
+    session_start <- persian_session_start_from_df(df)
     tibble::tibble(
       session_index = as.integer(i),
       participant = pav,
       ParticipantCode_raw = code,
-      session_date = session_dt
+      session_start = session_start,
+      session_date = as.Date(session_start),
+      session_kind = persian_session_kind(df)
     )
   })
 
@@ -215,7 +230,13 @@ build_persian_session_meta <- function(data_list,
     meta <- meta %>% dplyr::mutate(pretest_code = NA_character_)
   }
 
-  meta %>%
+  for (col in c("training_start_time", "training_end_time")) {
+    if (!col %in% names(status)) {
+      status[[col]] <- as.POSIXct(rep(NA_real_, nrow(status)), tz = "UTC")
+    }
+  }
+
+  meta <- meta %>%
     dplyr::mutate(
       code_candidate = dplyr::coalesce(
         dplyr::na_if(trimws(as.character(ParticipantCode_raw)), ""),
@@ -227,30 +248,125 @@ build_persian_session_meta <- function(data_list,
     dplyr::left_join(
       status %>%
         dplyr::select(
-          code_key, `Participant Code`, exclude, training_start, training_end
+          code_key, `Participant Code`, exclude, training_start, training_end,
+          training_start_time, training_end_time
         ),
       by = "code_key"
     ) %>%
     dplyr::filter(!is.na(`Participant Code`), !exclude) %>%
+    dplyr::mutate(ParticipantCode = `Participant Code`)
+
+  classify_persian_session_phase(meta) %>%
     dplyr::mutate(
-      phase = dplyr::case_when(
-        is.na(session_date) | is.na(training_start) | is.na(training_end) ~ "unknown",
-        session_date < training_start ~ "pre",
-        session_date > training_end ~ "post",
-        TRUE ~ "training"
-      ),
       training_session = dplyr::if_else(
         phase == "training",
         as.integer(session_date - training_start) + 1L,
         NA_integer_
-      ),
-      ParticipantCode = `Participant Code`
+      )
     ) %>%
     dplyr::select(
       session_index, participant, ParticipantCode, code_key, session_date,
-      training_start, training_end, phase, training_session
+      session_start, session_kind, training_start, training_end, phase,
+      training_session
     ) %>%
     dplyr::distinct()
+}
+
+# Start clock of one CSV: file name first, CSV `date` column as the fallback.
+persian_session_start_from_df <- function(df) {
+  if (exists("session_start_from_df", mode = "function")) {
+    return(as.POSIXct(session_start_from_df(df), tz = "UTC"))
+  }
+  as.POSIXct(persian_session_time_from_df(df), tz = "UTC")
+}
+
+# "assessment" = has crowding letters or ordinary reading (pre/post tests).
+# "training" = RSVP only. "unknown" = no trials (e.g. a one-row restart).
+persian_session_kind <- function(df) {
+  if (is.null(df) || !is.data.frame(df) || !"targetKind" %in% names(df)) {
+    return("unknown")
+  }
+  kind <- trimws(as.character(df$targetKind))
+  cond <- if ("conditionName" %in% names(df)) as.character(df$conditionName) else ""
+  ordinary <- kind == "reading" & is_ordinary_reading_condition(cond)
+  if (any(kind %in% c("letter", "repeatedLetters"), na.rm = TRUE) ||
+      any(ordinary, na.rm = TRUE)) {
+    return("assessment")
+  }
+  if (any(kind == "rsvpReading", na.rm = TRUE)) return("training")
+  "unknown"
+}
+
+# Phase of each session vs the participant's training window.
+# A time in the status sheet is compared with the session start clock.
+# A date-only boundary is compared by date; on that boundary day an assessment
+# goes before (start day) or after (end day) the training files of that day.
+classify_persian_session_phase <- function(meta) {
+  if (is.null(meta) || nrow(meta) == 0) {
+    return(meta %>% dplyr::mutate(phase = character()))
+  }
+  training_clock <- meta %>%
+    dplyr::filter(session_kind == "training", !is.na(session_start)) %>%
+    dplyr::group_by(ParticipantCode, session_date) %>%
+    dplyr::summarize(
+      first_training_clock = min(session_start),
+      last_training_clock = max(session_start),
+      .groups = "drop"
+    )
+
+  out <- meta %>%
+    dplyr::left_join(training_clock, by = c("ParticipantCode", "session_date")) %>%
+    dplyr::mutate(
+      .assess = session_kind == "assessment",
+      .no_training_today = is.na(first_training_clock),
+      .pre_by_date = session_date < training_start |
+        (session_date == training_start & .assess &
+           (.no_training_today | session_start < first_training_clock)),
+      .post_by_date = session_date > training_end |
+        (session_date == training_end & .assess &
+           (.no_training_today | session_start > last_training_clock)),
+      .pre = dplyr::if_else(
+        !is.na(training_start_time) & !is.na(session_start),
+        session_start < training_start_time,
+        dplyr::coalesce(.pre_by_date, FALSE)
+      ),
+      .post = dplyr::if_else(
+        !is.na(training_end_time) & !is.na(session_start),
+        session_start > training_end_time,
+        dplyr::coalesce(.post_by_date, FALSE)
+      ),
+      phase = dplyr::case_when(
+        is.na(session_date) | is.na(training_start) | is.na(training_end) ~ "unknown",
+        .pre ~ "pre",
+        .post ~ "post",
+        TRUE ~ "training"
+      )
+    )
+
+  odd <- out %>% dplyr::filter(phase == "training", .assess)
+  if (nrow(odd) > 0 && exists("log_warn", mode = "function")) {
+    log_warn(
+      "Persian: assessment session(s) inside the training window: ",
+      paste0(odd$ParticipantCode, " ", format(odd$session_start, "%Y-%m-%d %H:%M:%S"),
+             collapse = "; ")
+    )
+  }
+  out %>%
+    dplyr::select(
+      -.assess, -.no_training_today, -.pre_by_date, -.post_by_date, -.pre, -.post,
+      -first_training_clock, -last_training_clock
+    )
+}
+
+# session_index → phase for rows that already carry session_index.
+persian_phase_by_session_index <- function(data_list, status, pretest = NULL) {
+  meta <- build_persian_session_meta(data_list, status = status, pretest = pretest)
+  if (nrow(meta) == 0) {
+    return(tibble::tibble(session_index = integer(), .phase = character()))
+  }
+  meta %>%
+    dplyr::distinct(session_index, .keep_all = TRUE) %>%
+    dplyr::transmute(session_index, .phase = phase)
 }
 
 # Shared RSVP row filter for one session file (summary preferred over raw).
@@ -583,27 +699,11 @@ prepare_persian_rsvp_session_data <- function(data_list,
 
   if (nrow(rsvp) == 0) return(empty)
 
-  status_dates <- status_included %>%
-    dplyr::select(
-      ParticipantCode = `Participant Code`,
-      training_start,
-      training_end
-    )
+  phases <- persian_phase_by_session_index(data_list, status_df, pretest)
 
   rsvp %>%
-    dplyr::left_join(status_dates, by = "ParticipantCode") %>%
-    dplyr::mutate(
-      # Per-participant window from the status spreadsheet:
-      # pre = before First Training Session; training = start..end inclusive;
-      # post = after Last Training Session. The clock time is not part of
-      # the phase; it keeps two CSVs on the same date as two sessions.
-      phase = dplyr::case_when(
-        is.na(training_start) | is.na(training_end) ~ "unknown",
-        session_date < training_start ~ "pre",
-        session_date > training_end ~ "post",
-        TRUE ~ "training"
-      )
-    ) %>%
+    dplyr::left_join(phases, by = "session_index") %>%
+    dplyr::mutate(phase = dplyr::coalesce(.phase, "unknown")) %>%
     dplyr::select(
       ParticipantCode, session_index, session_date, session_time, wpm, phase
     )
@@ -917,12 +1017,7 @@ annotate_persian_rsvp_phases <- function(rsvp,
     rsvp <- rsvp %>% dplyr::mutate(pretest_code = NA_character_)
   }
 
-  status_dates <- status_included %>%
-    dplyr::select(
-      ParticipantCode = `Participant Code`,
-      training_start,
-      training_end
-    )
+  phases <- persian_phase_by_session_index(data_list, status_df, pretest)
 
   value_ok <- is.finite(rsvp[[value_col]]) & rsvp[[value_col]] > 0
 
@@ -944,15 +1039,9 @@ annotate_persian_rsvp_phases <- function(rsvp,
       .value_ok
     ) %>%
     dplyr::select(-.value_ok) %>%
-    dplyr::left_join(status_dates, by = "ParticipantCode") %>%
-    dplyr::mutate(
-      phase = dplyr::case_when(
-        is.na(training_start) | is.na(training_end) ~ "unknown",
-        session_date < training_start ~ "pre",
-        session_date > training_end ~ "post",
-        TRUE ~ "training"
-      )
-    )
+    dplyr::left_join(phases, by = "session_index") %>%
+    dplyr::mutate(phase = dplyr::coalesce(.phase, "unknown")) %>%
+    dplyr::select(-.phase)
 }
 
 # Multi-file same participant in pre/post (interrupted resume, partial + retest,

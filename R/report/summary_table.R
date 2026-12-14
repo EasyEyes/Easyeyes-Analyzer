@@ -895,6 +895,9 @@ generate_summary_table <- function(data_list, stairs, pretest, prolific) {
   params <- bind_rows_or_empty(chunks$params) %>%
     ensure_params_schema()
 
+  if (exists("stairs_one_row_per_trial", mode = "function")) {
+    stairs <- stairs_one_row_per_trial(stairs)
+  }
   NQuestTrials <- stairs %>%
     arrange(participant, date, staircaseName) %>%
     group_by(participant, date, staircaseName) %>%

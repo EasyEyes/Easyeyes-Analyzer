@@ -45,7 +45,8 @@ empty_eccentricity <- function() {
     participant = character(),
     conditionName = character(),
     targetEccentricityXDeg = numeric(),
-    targetEccentricityYDeg = numeric()
+    targetEccentricityYDeg = numeric(),
+    session_index = integer()
   )
 }
 
@@ -53,7 +54,8 @@ empty_target_duration <- function() {
   tibble(
     participant = character(),
     conditionName = character(),
-    targetDurationSec = numeric()
+    targetDurationSec = numeric(),
+    session_index = integer()
   )
 }
 
@@ -61,7 +63,8 @@ empty_viewing_distance <- function() {
   tibble(
     conditionName = character(),
     participant = character(),
-    viewingDistanceDesiredCm = numeric()
+    viewingDistanceDesiredCm = numeric(),
+    session_index = integer()
   )
 }
 
@@ -93,6 +96,13 @@ empty_qa <- function() {
     questionAndAnswerCorrectAnswer = character(),
     correct = logical()
   )
+}
+
+# RSVP staircase rows are one per tested word; trial counts need one per trial.
+stairs_one_row_per_trial <- function(stairs) {
+  keys <- intersect(c("session_index", "questTrialIndex"), names(stairs))
+  if (!is.data.frame(stairs) || length(keys) < 2) return(stairs)
+  stairs %>% distinct(across(all_of(keys)), .keep_all = TRUE)
 }
 
 # dplyr::filter(participant %in% ...) errors on 0-column tibbles (no `participant`).
@@ -182,16 +192,22 @@ crowding_lr_geomean_pairs <- function(crowding_raw) {
     }, numeric(1))
   }
 
+  # Pairs stay inside one CSV when the session is known.
+  session_keys <- intersect("order", names(df))
+  pass_cols <- intersect(c("phase", "session_time", "person_id"), names(df))
+  pair_keys <- c("experiment", "participant", "font", "questType", "eccAbs", session_keys)
+
   left <- df %>%
     filter(eccX < 0) %>%
     mutate(.ord = block_condition_order_key(block_condition)) %>%
-    group_by(experiment, participant, font, questType, eccAbs) %>%
+    group_by(across(all_of(pair_keys))) %>%
     arrange(.ord, .by_group = TRUE) %>%
     mutate(pair_i = dplyr::row_number()) %>%
     ungroup() %>%
     transmute(
       experiment, participant, font, questType, age, Grade, `Skilled reader?`,
       ParticipantCode, eccAbs, pair_i,
+      across(all_of(c(session_keys, pass_cols))),
       block_condition_left = block_condition,
       conditionName_left = conditionName,
       log_left = log_c,
@@ -201,12 +217,13 @@ crowding_lr_geomean_pairs <- function(crowding_raw) {
   right <- df %>%
     filter(eccX > 0) %>%
     mutate(.ord = block_condition_order_key(block_condition)) %>%
-    group_by(experiment, participant, font, questType, eccAbs) %>%
+    group_by(across(all_of(pair_keys))) %>%
     arrange(.ord, .by_group = TRUE) %>%
     mutate(pair_i = dplyr::row_number()) %>%
     ungroup() %>%
     transmute(
       experiment, participant, font, questType, eccAbs, pair_i,
+      across(all_of(session_keys)),
       block_condition_right = block_condition,
       conditionName_right = conditionName,
       log_right = log_c,
@@ -216,7 +233,7 @@ crowding_lr_geomean_pairs <- function(crowding_raw) {
   left %>%
     inner_join(
       right,
-      by = c("experiment", "participant", "font", "questType", "eccAbs", "pair_i")
+      by = c(pair_keys, "pair_i")
     ) %>%
     mutate(
       # Geometric mean of linear thresholds = arithmetic mean of logs.
@@ -230,7 +247,8 @@ crowding_lr_geomean_pairs <- function(crowding_raw) {
       block_condition_left, block_condition_right,
       conditionName_left, conditionName_right,
       targetEccentricityXDeg, targetEccentricityYDeg,
-      log_crowding_distance_deg
+      log_crowding_distance_deg,
+      any_of(c(session_keys, pass_cols))
     )
 }
 
@@ -258,7 +276,11 @@ comparison_rating_font <- function(font) {
   key <- tolower(sub("^(CMFRT-|beauty-)", "", as.character(font)))
   map <- c(naskh = "NotoNaskhArabic-Regular.ttf", naskhl = "NotoNaskhArabic-Regular.ttf",
            nastaliq = "NotoNastaliqUrdu-Regular.woff2", notonastaliqurdu = "NotoNastaliqUrdu-Regular.woff2",
-           badeen = "BadeenDisplay-Regular.ttf", kufi = "Kufi LT Regular.woff2")
+           badeen = "BadeenDisplay-Regular.ttf", kufi = "Kufi LT Regular.woff2",
+           barik = "Mj_Barik.ttf", mj_barik = "Mj_Barik.ttf",
+           hoor = "Mj_Hoor_0.ttf", mj_hoor = "Mj_Hoor_0.ttf",
+           nazanin = "B-NAZANIN.TTF", "b-nazanin" = "B-NAZANIN.TTF",
+           irannastaliq = "IranNastaliq.ttf")
   value <- unname(map[key])
   value[is.na(value)] <- as.character(font)[is.na(value)]
   value
@@ -416,6 +438,7 @@ attach_session_phase <- function(df, data_list, pretest = NULL, status_path = NU
   if (nrow(phases) == 0) return(df)
   by <- setNames("session_index", key)
   df %>%
+    select(-any_of(c("phase", "person_id"))) %>%
     left_join(phases, by = by) %>%
     mutate(
       phase = ifelse(
@@ -454,6 +477,27 @@ session_clock_from_df <- function(df) {
   }
   if (length(parsed) == 0 || is.na(parsed[[1]])) return(as.POSIXct(NA))
   as.POSIXct(parsed[[1]])
+}
+
+# Start clock from the file name (…_2026-09-05_02h58.09.836_UTC2.csv). The CSV
+# `date` column is written a minute or two later, so it is only the fallback.
+session_start_from_df <- function(df) {
+  file <- attr(df, "session_file")
+  if (!is.null(file) && length(file) == 1 && !is.na(file)) {
+    hit <- regmatches(
+      file,
+      regexec("_(\\d{4}-\\d{2}-\\d{2})_(\\d{2})h(\\d{2})\\.(\\d{2})", file)
+    )[[1]]
+    if (length(hit) == 5) {
+      parsed <- as.POSIXct(
+        sprintf("%s %s:%s:%s", hit[2], hit[3], hit[4], hit[5]),
+        format = "%Y-%m-%d %H:%M:%S",
+        tz = "UTC"
+      )
+      if (!is.na(parsed)) return(parsed)
+    }
+  }
+  session_clock_from_df(df)
 }
 
 format_session_clock <- function(x) {
@@ -870,7 +914,8 @@ collect_threshold_data_list_inputs <- function(data_list, summary_list_len = len
     # eccentricity
     if (all(c("participant", "conditionName", "targetEccentricityXDeg", "targetEccentricityYDeg") %in% names(df))) {
       eccentricity_chunks[[length(eccentricity_chunks) + 1]] <- df %>%
-        distinct(participant, conditionName, targetEccentricityXDeg, targetEccentricityYDeg)
+        distinct(participant, conditionName, targetEccentricityXDeg, targetEccentricityYDeg) %>%
+        mutate(session_index = as.integer(i))
     }
 
     # target duration
@@ -879,7 +924,8 @@ collect_threshold_data_list_inputs <- function(data_list, summary_list_len = len
         select(participant, conditionName, targetDurationSec) %>%
         mutate(targetDurationSec = suppressWarnings(as.numeric(targetDurationSec))) %>%
         filter(!is.na(targetDurationSec), is.finite(targetDurationSec), targetDurationSec > 0) %>%
-        distinct()
+        distinct() %>%
+        mutate(session_index = as.integer(i))
     }
 
     # viewing distance (legacy: only first length(summary_list) files)
@@ -888,7 +934,8 @@ collect_threshold_data_list_inputs <- function(data_list, summary_list_len = len
       viewing_chunks[[length(viewing_chunks) + 1]] <- df %>%
         select(conditionName, participant, viewingDistanceDesiredCm) %>%
         filter(!is.na(viewingDistanceDesiredCm)) %>%
-        distinct()
+        distinct() %>%
+        mutate(session_index = as.integer(i))
     }
 
     # reading comprehension questions (block assignment deferred until reading is known)
@@ -1217,26 +1264,36 @@ generate_threshold <-
     #### age ####
     age <- extracted$age
 
+    # Staircase names repeat in every CSV of a participant, so trial counts are
+    # kept per CSV (`order` = position in data_list / summary_list).
+    stair_session_keys <- if ("session_index" %in% names(stairs)) {
+      stairs <- stairs %>% mutate(order = as.integer(session_index))
+      "order"
+    } else {
+      character()
+    }
+    stair_join_keys <- c("participant", "block_condition", stair_session_keys)
+
     #### NQuestTrials ####
-    NQuestTrials <- stairs %>%
-      group_by(participant, staircaseName, thresholdParameter) %>%
+    NQuestTrials <- stairs_one_row_per_trial(stairs) %>%
+      group_by(across(all_of(c("participant", "staircaseName", "thresholdParameter", stair_session_keys)))) %>%
       summarize(questTrials = sum(trialGivenToQuest,na.rm = T),
                 badTrials = sum(!trialGivenToQuest,na.rm = T),
                 .groups="drop") %>% 
       filter((thresholdParameter != 'spacingDeg'  & thresholdParameter != 'spacing') | questTrials >= minNQuestTrials) %>% 
       mutate(block_condition = as.character(staircaseName)) %>% 
-      distinct(participant, block_condition, questTrials, badTrials)
+      distinct(across(all_of(c(stair_join_keys, "questTrials", "badTrials"))))
     
     #### wrongTrials ####
     wrongTrials <- stairs %>%
-      group_by(participant, staircaseName) %>%
+      group_by(across(all_of(c("participant", "staircaseName", stair_session_keys)))) %>%
       summarize(NWrongTrial = sum((!`key_resp.corr`) & trialGivenToQuest, na.rm = T),
                 NCorrectTrial = sum((`key_resp.corr`) & trialGivenToQuest, na.rm = T),
                 frac = sum((!`key_resp.corr`) & trialGivenToQuest, na.rm = T) / sum(trialGivenToQuest, na.rm = T),
                 .groups="drop") %>% 
       filter(NWrongTrial >= minWrongTrials) %>% 
       mutate(block_condition = as.character(staircaseName)) %>% 
-      distinct(participant, block_condition, NWrongTrial,NCorrectTrial,frac)
+      distinct(across(all_of(c(stair_join_keys, "NWrongTrial", "NCorrectTrial", "frac"))))
     
     
     if (nrow(pretest) > 0) {
@@ -1431,9 +1488,27 @@ generate_threshold <-
     
     all_summary <- all_summary %>%
       # apply questSD filter
-      left_join(NQuestTrials, by = c('participant', 'block_condition'), relationship = 'many-to-many') %>% 
+      left_join(NQuestTrials, by = stair_join_keys, relationship = 'many-to-many') %>% 
       filter(questSDAtEndOfTrialsLoop <= maxQuestSD) %>% 
-      inner_join(wrongTrials, by = c('participant', 'block_condition'))
+      inner_join(wrongTrials, by = stair_join_keys)
+
+    # Phase, start clock and restart stubs per CSV, before the QUEST tables
+    # are split by task, so crowding / RSVP / acuity keep their session.
+    stub_idx <- restart_stub_session_indices(data_list)
+    clocks <- session_clock_lookup(data_list)
+    tag_threshold_sessions <- function(df) {
+      df <- attach_session_phase(df, data_list, pretest, persian_status_path)
+      if (length(stub_idx) > 0 && "order" %in% names(df)) {
+        df <- df %>% filter(!order %in% stub_idx)
+      }
+      if ("order" %in% names(df) && nrow(clocks) > 0 && !"session_time" %in% names(df)) {
+        df <- df %>% left_join(clocks %>% rename(order = session_index), by = "order")
+      }
+      df
+    }
+    all_summary <- tag_threshold_sessions(all_summary)
+    by_session <- has_longitudinal_phase(all_summary) && "order" %in% names(all_summary)
+    session_cols <- if (by_session) c("order", "phase", "session_time", "person_id") else character()
     
     
     if (nrow(pretest) > 0) {
@@ -1562,13 +1637,30 @@ generate_threshold <-
                  questType == 'RSVP reading') %>% 
         select(-lowerCaseParticipant)
     }
+    # Lookups are per CSV; joining them on participant + condition alone
+    # copied each staircase once per session of that participant.
+    lookup_keys <- c("participant", "conditionName")
+    if ("order" %in% names(all_summary) && "session_index" %in% names(eccentricityDeg)) {
+      lookup_keys <- c(lookup_keys, "order")
+    }
+    session_lookup <- function(df) {
+      if ("order" %in% lookup_keys && "session_index" %in% names(df)) {
+        df %>%
+          rename(order = session_index) %>%
+          mutate(order = suppressWarnings(as.integer(order))) %>%
+          distinct()
+      } else {
+        df %>% select(-any_of("session_index")) %>% distinct()
+      }
+    }
     quest <- all_summary %>% 
       select(experiment, participant, block_condition, thresholdParameter, conditionName, font, 
              questMeanAtEndOfTrialsLoop, questSDAtEndOfTrialsLoop, questType, Grade,
-             `Skilled reader?`, ParticipantCode, questTrials, NWrongTrial,NCorrectTrial,frac
+             `Skilled reader?`, ParticipantCode, questTrials, NWrongTrial,NCorrectTrial,frac,
+             any_of(c("order", "phase", "session_time", "person_id"))
       ) %>% 
-      left_join(eccentricityDeg, 
-                by = c('participant', 'conditionName'),
+      left_join(session_lookup(eccentricityDeg), 
+                by = lookup_keys,
                 relationship = "many-to-many")
     
     if (nrow(pretest) > 0) {
@@ -1620,7 +1712,7 @@ generate_threshold <-
       left_join(age, 
                 by = 'participant',
                 relationship = "many-to-many") %>% 
-      left_join(targetDurationSecs, by = c('participant', 'conditionName'), relationship = 'many-to-many') %>%
+      left_join(session_lookup(targetDurationSecs), by = lookup_keys, relationship = 'many-to-many') %>%
       mutate(targetDurationSec = suppressWarnings(as.numeric(targetDurationSec)))
     
     # Unsummarized QUEST (one row per staircase / block_condition).
@@ -1630,9 +1722,11 @@ generate_threshold <-
     valid_ids <- unique(quest_unsummarized$participant)
     age <- age %>% filter(participant %in% valid_ids)
     
+    # Longitudinal studies keep one row per CSV so pre / training / post stay apart.
     quest <- quest %>% 
       group_by(experiment, participant, conditionName, font, questType, age, Grade,
-               `Skilled reader?`, targetDurationSec, targetEccentricityXDeg, targetEccentricityYDeg, ParticipantCode) %>% 
+               `Skilled reader?`, targetDurationSec, targetEccentricityXDeg, targetEccentricityYDeg, ParticipantCode,
+               across(any_of(session_cols))) %>% 
       summarize(questMeanAtEndOfTrialsLoop = mean(questMeanAtEndOfTrialsLoop, na.rm=T),
                 questSDAtEndOfTrialsLoop = mean(questSDAtEndOfTrialsLoop, na.rm=T),
                 .groups="drop")
@@ -1650,7 +1744,8 @@ generate_threshold <-
     rsvp_speed <- quest %>% 
       filter(questType == "RSVP reading") %>% 
       select(experiment, participant, conditionName, questMeanAtEndOfTrialsLoop, questSDAtEndOfTrialsLoop,
-             font, Grade, age, `Skilled reader?`, ParticipantCode, targetDurationSec) %>%
+             font, Grade, age, `Skilled reader?`, ParticipantCode, targetDurationSec,
+             any_of(session_cols)) %>%
       dplyr::rename(log_duration_s_RSVP = questMeanAtEndOfTrialsLoop) %>% 
       mutate(block_avg_log_WPM = log10(60) - log_duration_s_RSVP,
              targetKind = 'rsvpReading') 
@@ -1789,8 +1884,18 @@ generate_threshold <-
     
     viewingdistance <- extracted$viewingdistance
     
+    viewing_keys <- c("conditionName", "participant")
+    if ("order" %in% names(rsvp_speed) && "session_index" %in% names(viewingdistance)) {
+      viewingdistance <- viewingdistance %>%
+        rename(order = session_index) %>%
+        mutate(order = suppressWarnings(as.integer(order))) %>%
+        distinct()
+      viewing_keys <- c(viewing_keys, "order")
+    } else {
+      viewingdistance <- viewingdistance %>% select(-any_of("session_index")) %>% distinct()
+    }
     rsvp_speed <- rsvp_speed %>% 
-      left_join(viewingdistance, by = c("conditionName", "participant"), relationship = 'many-to-many')
+      left_join(viewingdistance, by = viewing_keys, relationship = 'many-to-many')
     
     nQs <- if ("readingNumberOfQuestions" %in% names(reading) && nrow(reading) > 0) {
       as.numeric(reading$readingNumberOfQuestions[1])
@@ -2005,6 +2110,17 @@ generate_threshold <-
     comfort <- comfort %>% mutate(font = comparison_rating_font(font))
     beauty <- beauty %>% mutate(font = comparison_rating_font(font))
     familiarity <- familiarity %>% mutate(font = comparison_rating_font(font))
+    if (by_session) {
+      tag_rating_sessions <- function(df) {
+        if (!"session_index" %in% names(df)) return(df)
+        df <- attach_session_phase(df, data_list, pretest, persian_status_path)
+        if (length(stub_idx) > 0) df <- df %>% filter(!session_index %in% stub_idx)
+        df
+      }
+      comfort <- tag_rating_sessions(comfort)
+      beauty <- tag_rating_sessions(beauty)
+      familiarity <- tag_rating_sessions(familiarity)
+    }
 
     ratings <- rbind(comfort,beauty,familiarity) %>% 
       group_by(type,font) %>% 
@@ -2034,7 +2150,9 @@ generate_threshold <-
 
     if ("session_index" %in% names(ratings_for_all_summary)) {
       ratings_for_all_summary <- ratings_for_all_summary %>%
-        mutate(order = as.integer(session_index))
+        mutate(order = as.integer(session_index)) %>%
+        select(-session_index)
+      ratings_for_all_summary <- tag_threshold_sessions(ratings_for_all_summary)
     }
 
     # Ensure ratings_for_all_summary has the same schema as all_summary
@@ -2054,20 +2172,6 @@ generate_threshold <-
       all_summary <- bind_rows(all_summary, ratings_for_all_summary)
     }
 
-    all_summary <- attach_session_phase(
-      all_summary, data_list, pretest, persian_status_path
-    )
-    # A one-row restart is not its own session when the completed CSV of the
-    # same experiment follows within an hour. Each remaining CSV stays separate.
-    stub_idx <- restart_stub_session_indices(data_list)
-    if (length(stub_idx) > 0 && "order" %in% names(all_summary)) {
-      all_summary <- all_summary %>% filter(!order %in% stub_idx)
-    }
-    clocks <- session_clock_lookup(data_list)
-    if ("order" %in% names(all_summary) && nrow(clocks) > 0) {
-      all_summary <- all_summary %>%
-        left_join(clocks %>% rename(order = session_index), by = "order")
-    }
     phase_in_summary <- has_longitudinal_phase(all_summary)
 
     # questMeanAtEndOfTrialsLoop is log10, so the mean is a geometric mean.
@@ -2230,15 +2334,20 @@ generate_threshold <-
     all_summary <- all_summary %>% filter(targetKind != "Ratings" | is.na(targetKind))
 
     if (nrow(all_summary_ratings) > 0) {
+      # Longitudinal: each row gets the ratings of its own CSV (NA in training).
+      rating_keys <- c("participant", "font")
+      if (by_session && "order" %in% names(all_summary_ratings)) {
+        rating_keys <- c(rating_keys, "order")
+      }
       ratings_wide <- all_summary_ratings %>%
-        select(participant, font, thresholdParameter, questMeanAtEndOfTrialsLoop) %>%
+        select(all_of(c(rating_keys, "thresholdParameter", "questMeanAtEndOfTrialsLoop"))) %>%
         tidyr::pivot_wider(
           names_from = thresholdParameter,
           values_from = questMeanAtEndOfTrialsLoop,
           values_fn = mean
         )
       all_summary <- all_summary %>%
-        left_join(ratings_wide, by = c("participant", "font"))
+        left_join(ratings_wide, by = rating_keys)
     }
     for (col in c("Comfort", "Beauty", "Familiarity")) {
       if (!col %in% names(all_summary)) {

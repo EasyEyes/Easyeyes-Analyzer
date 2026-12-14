@@ -85,7 +85,9 @@ extractStaircases <- function(df, info) {
       .default = 'unknown'
     )) %>% 
     drop_na(levelProposedByQUEST) %>% 
-    mutate(thresholdParameter = ifelse(is.na(thresholdParameter), 'unknown', thresholdParameter)) %>% 
+    mutate(thresholdParameter = ifelse(is.na(thresholdParameter), 'unknown', thresholdParameter),
+           # RSVP rows split into one row per tested word below; this keeps the trial.
+           questTrialIndex = dplyr::row_number()) %>% 
     tidyr::separate_rows(rsvpReadingResponseCorrectBool,sep=',') %>% 
     # use rsvpReadingResponseCorrectBool to determine quest trial right or wrong for RSVP
     mutate(`key_resp.corr` = ifelse(targetKind == "rsvpReading", rsvpReadingResponseCorrectBool == "TRUE", `key_resp.corr` )) %>% 
@@ -101,7 +103,8 @@ extractStaircases <- function(df, info) {
              thresholdParameter,
              levelProposedByQUEST,
              trialGivenToQuest,
-           `key_resp.corr` )
+           `key_resp.corr`,
+           questTrialIndex)
 
   # "questMeanBeforeThisTrialResponse", "", "targetMeasuredLatenessSec",
   # "targetMeasuredDurationSec", "targetDurationSec", "key_resp.corr", "level", "heightPx", "targetDurationSec", "markingOffsetBeforeTargetOnsetSecs")#, "targetSpacingPx")

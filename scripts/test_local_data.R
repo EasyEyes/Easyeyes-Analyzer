@@ -25,6 +25,7 @@ load_pipeline <- function() {
     library(foreach)
     library(ggplot2)
     library(DT)
+    library(emojifont)
   })
   source("R/utils/logger.R")
   source("R/constant.R")

@@ -58,47 +58,61 @@ reading_speed_vs_retention <- function(reading){
 
 #### New scatter plots for beauty/comfort vs crowding ####
 
+# One value per participant × font, or per participant × font × assessment
+# CSV when both tables carry the session (longitudinal studies; training CSVs
+# dropped). Ratings are averaged; crowding is the geometric mean (L/R pair).
+rating_scatter_has_session <- function(df, session_col) {
+  is.data.frame(df) && all(c("phase", session_col) %in% names(df)) &&
+    any(df$phase %in% c("pre", "post"))
+}
+
+rating_scatter_values <- function(df, kind, name, by_session) {
+  session_col <- if (kind == "crowding") "order" else "session_index"
+  if (!is.data.frame(df) || nrow(df) == 0) return(NULL)
+  df <- df %>%
+    mutate(.v = if (kind == "crowding") {
+      log_crowding_distance_deg
+    } else {
+      suppressWarnings(as.numeric(questionAndAnswerResponse))
+    }) %>%
+    filter(is.finite(.v))
+  keys <- c("participant", "font")
+  if (by_session) {
+    df <- df %>%
+      filter(phase %in% c("pre", "post")) %>%
+      mutate(.session = as.integer(.data[[session_col]]))
+    keys <- c(keys, ".session")
+  }
+  df %>%
+    group_by(across(all_of(keys))) %>%
+    summarize(
+      !!name := if (kind == "crowding") 10^mean(.v) else mean(.v),
+      .groups = "drop"
+    )
+}
+
+rating_scatter_pairs <- function(a_df, a_kind, a_name, b_df, b_kind, b_name) {
+  sess <- function(df, kind) {
+    rating_scatter_has_session(df, if (kind == "crowding") "order" else "session_index")
+  }
+  by_session <- sess(a_df, a_kind) && sess(b_df, b_kind)
+  a <- rating_scatter_values(a_df, a_kind, a_name, by_session)
+  b <- rating_scatter_values(b_df, b_kind, b_name, by_session)
+  if (is.null(a) || is.null(b)) return(tibble())
+  keys <- intersect(c("participant", "font", ".session"), intersect(names(a), names(b)))
+  a %>%
+    inner_join(b, by = keys) %>%
+    filter(!is.na(.data[[a_name]]), !is.na(.data[[b_name]])) %>%
+    select(-any_of(".session"))
+}
+
 # Scatter plot: Comfort vs Crowding
 comfort_vs_crowding_scatter <- function(df_list, font_colors = NULL) {
-  # Get comfort data from QA
-  comfort_data <- df_list$QA %>%
-     filter(!is.na(questionAndAnswerNickname) & substr(questionAndAnswerNickname, 1, 5) == "CMFRT") %>%
-   mutate(comfort_rating = as.numeric(arabic_to_western(questionAndAnswerResponse)),
-           font = case_when(questionAndAnswerNickname=="CMFRTAlAwwal" ~"Al-Awwal-Regular.ttf",
-                            questionAndAnswerNickname=="CMFRTmajalla" ~"majalla.ttf",
-                            questionAndAnswerNickname=="CMFRTAmareddine" ~"SaudiTextv1-Regular.otf",
-                            questionAndAnswerNickname=="CMFRTMakdessi" ~"SaudiTextv2-Regular.otf",
-                            questionAndAnswerNickname=="CMFRTKafa" ~"SaudiTextv3-Regular.otf",
-                            questionAndAnswerNickname=="CMFRTSaudi" ~"Saudi-Regular.ttf",
-                            questionAndAnswerNickname=="CMFRTB-Nazanin" ~ "B-NAZANIN.TTF",
-                            questionAndAnswerNickname=="CMFRT-Nazanin" ~ "B-NAZANIN.TTF",
-                            questionAndAnswerNickname=="CMFRT-Titr" ~ "Titr.bold.woff2",
-                            questionAndAnswerNickname=="CMFRT-Kalameh" ~ "Kalameh-Regular.ttf",
-                            questionAndAnswerNickname=="CMFRT-IranNastaliq" ~ "IranNastaliq.ttf",
-                            questionAndAnswerNickname=="CMFRT-Moalla" ~ "Moalla.ttf",
-                            questionAndAnswerNickname=="CMFRT-MJ_Hoor" ~ "Mj-Hoor_0.ttf",
-                            questionAndAnswerNickname=="CMFRTSaudiTextv1" ~"SaudiTextv1-Regular.otf",
-                            questionAndAnswerNickname=="CMFRTSaudiTextv2" ~"SaudiTextv2-Regular.otf",
-                            questionAndAnswerNickname=="CMFRTSaudiTextv3" ~"SaudiTextv3-Regular.otf",
-                            TRUE ~ questionAndAnswerNickname  # fallback for any unmatched cases
-           )) %>%
-    filter(!is.na(comfort_rating)) %>%
-    group_by(participant, font) %>%
-    summarize(comfort_rating = mean(comfort_rating), .groups = "drop")
-  
-  # Get crowding data (average across conditions for each participant-font combination)
-  # Standardize font names to match beauty/comfort mapping
-  crowding_data <- df_list$crowding %>%
-    mutate(
-      crowding_distance = 10^log_crowding_distance_deg
-    ) %>%
-    group_by(participant, font) %>%
-    summarize(crowding_distance = mean(crowding_distance, na.rm = TRUE), .groups = "drop")
-  
-  # Join comfort and crowding data
-  combined_data <- comfort_data %>%
-    inner_join(crowding_data, by = c("participant", "font")) %>%
-    filter(!is.na(comfort_rating), !is.na(crowding_distance))
+  # Comfort uses the same font mapping as the other rating tables.
+  combined_data <- rating_scatter_pairs(
+    df_list$comfort, "rating", "comfort_rating",
+    df_list$crowding, "crowding", "crowding_distance"
+  )
   
   if (nrow(combined_data) == 0) {
     return(NULL)
@@ -158,25 +172,10 @@ comfort_vs_crowding_scatter <- function(df_list, font_colors = NULL) {
 # Scatter plot: Beauty vs Crowding  
 beauty_vs_crowding_scatter <- function(df_list, font_colors = NULL) {
   # Get beauty data from QA
-  beauty_data <- df_list$beauty %>%
-    mutate(beauty_rating = questionAndAnswerResponse) %>%
-    filter(!is.na(beauty_rating)) %>%
-    group_by(participant, font) %>%
-    summarize(beauty_rating = mean(beauty_rating), .groups = "drop")
-  
-  # Get crowding data (average across conditions for each participant-font combination)
-  # Standardize font names to match beauty/comfort mapping
-  crowding_data <- df_list$crowding %>%
-    mutate(
-      crowding_distance = 10^log_crowding_distance_deg
-    ) %>%
-    group_by(participant, font) %>%
-    summarize(crowding_distance = mean(crowding_distance, na.rm = TRUE), .groups = "drop")
-  
-  # Join beauty and crowding data
-  combined_data <- beauty_data %>%
-    inner_join(crowding_data, by = c("participant", "font")) %>%
-    filter(!is.na(beauty_rating), !is.na(crowding_distance))
+  combined_data <- rating_scatter_pairs(
+    df_list$beauty, "rating", "beauty_rating",
+    df_list$crowding, "crowding", "crowding_distance"
+  )
   
   if (nrow(combined_data) == 0) {
     return(NULL)
@@ -236,24 +235,10 @@ beauty_vs_crowding_scatter <- function(df_list, font_colors = NULL) {
 # Scatter plot: Beauty vs Comfort
 beauty_vs_comfort_scatter <- function(df_list, font_colors = NULL) {
   # Get beauty data from QA
-  beauty_data <- df_list$beauty %>%
-    mutate(beauty_rating = questionAndAnswerResponse) %>%
-    filter(!is.na(beauty_rating)) %>%
-    group_by(participant, font) %>%
-    summarize(beauty_rating = mean(beauty_rating), .groups = "drop")
-
-  # Get comfort data from QA
-  comfort_data <- df_list$comfort %>%
-    mutate(comfort_rating = questionAndAnswerResponse) %>%
-    filter(!is.na(comfort_rating)) %>%
-    group_by(participant, font) %>%
-    summarize(comfort_rating = mean(comfort_rating), .groups = "drop")
-  
-  
-  # Join beauty and comfort data (only for common fonts)
-  combined_data <- beauty_data %>%
-    inner_join(comfort_data, by = c("participant", "font")) %>%
-    filter(!is.na(beauty_rating), !is.na(comfort_rating))
+  combined_data <- rating_scatter_pairs(
+    df_list$beauty, "rating", "beauty_rating",
+    df_list$comfort, "rating", "comfort_rating"
+  )
   
   if (nrow(combined_data) == 0) {
     return(NULL)
@@ -309,25 +294,10 @@ beauty_vs_comfort_scatter <- function(df_list, font_colors = NULL) {
 # Scatter plot: Beauty vs Crowding  
 familiarity_vs_crowding_scatter <- function(df_list, font_colors = NULL) {
   # Get beauty data from QA
-  familiarity_data <- df_list$familiarity %>%
-    mutate(familiarity = questionAndAnswerResponse) %>%
-    filter(!is.na(familiarity)) %>%
-    group_by(participant, font) %>%
-    summarize(familiarity = mean(familiarity), .groups = "drop")
-  
-  # Get crowding data (average across conditions for each participant-font combination)
-  # Standardize font names to match beauty/comfort mapping
-  crowding_data <- df_list$crowding %>%
-    mutate(
-      crowding_distance = 10^log_crowding_distance_deg
-    ) %>%
-    group_by(participant, font) %>%
-    summarize(crowding_distance = mean(crowding_distance, na.rm = TRUE), .groups = "drop")
-  
-  # Join beauty and crowding data
-  combined_data <- familiarity_data %>%
-    inner_join(crowding_data, by = c("participant", "font")) %>%
-    filter(!is.na(familiarity), !is.na(crowding_distance))
+  combined_data <- rating_scatter_pairs(
+    df_list$familiarity, "rating", "familiarity",
+    df_list$crowding, "crowding", "crowding_distance"
+  )
   
   if (nrow(combined_data) == 0) {
     return(NULL)
@@ -356,7 +326,7 @@ familiarity_vs_crowding_scatter <- function(df_list, font_colors = NULL) {
                         mid = unit(2, "pt"), 
                         long = unit(7, "pt")) +
     annotate("text", x = min(combined_data$crowding_distance) * 1.1, 
-             y = max(combined_data$beauty_rating) * 0.9,
+             y = max(combined_data$familiarity) * 0.9,
              label = paste0("N = ", nrow(combined_data), 
                             "\nR = ", round(correlation, 3),
                             "\np = ", format.pval(p_value, digits = 3)),

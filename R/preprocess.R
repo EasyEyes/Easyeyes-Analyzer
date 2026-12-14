@@ -1070,6 +1070,8 @@ append_parsed_session <- function(
   stairdf <- extractStaircases(t, info)
 
   data_list[[j]] <- coerce_participant_char(t)
+  # The file name carries the session start clock (…_2026-09-05_02h58.09.836_UTC2.csv).
+  attr(data_list[[j]], "session_file") <- basename(as.character(file_label))
   summary_list[[j]] <- coerce_participant_char(summaries)
   stair_list[[j]] <- coerce_participant_char(stairdf)
   experiment[j] <- trimws(t$experiment[1])
@@ -1487,7 +1489,12 @@ read_files <- function(file, progress = NULL){
 
   experiment <- experiment[!is.na(experiment)]
   experiment <- experiment[experiment != ""]
-  stairs <- do.call(rbind, stair_list)
+  # session_index matches the position in data_list / summary_list (`order`).
+  stairs <- do.call(rbind, lapply(seq_along(stair_list), function(i) {
+    s <- stair_list[[i]]
+    s$session_index <- rep(as.integer(i), nrow(s))
+    s
+  }))
 
   log_info(
     "Preprocess complete: ",

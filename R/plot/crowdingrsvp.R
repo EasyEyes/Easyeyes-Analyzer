@@ -471,6 +471,79 @@ plot_rsvp_crowding <- function(allData) {
   return(list(p_grade = p1, f_grade = p2, p_font = p3, residual =  p4, f_font = p5))
 }
 
+# One row per observation for the correlation matrix.
+# Longitudinal (phase + CSV known): participant × font × assessment CSV, so
+# crowding, RSVP, reading and ratings come from the same session and font;
+# training CSVs are left out. Otherwise one row per participant.
+# Each measure is collapsed to one value per row before joining, so rows are
+# never multiplied.
+corr_matrix_observations <- function(allData) {
+  has_session <- function(df) {
+    is.data.frame(df) && all(c("order", "phase", "font") %in% names(df)) &&
+      any(nzchar(stats::na.omit(df$phase)))
+  }
+  longitudinal <- has_session(allData$crowding) || has_session(allData$rsvp)
+  keys <- if (longitudinal) c("participant", "font", "order") else "participant"
+
+  prep <- function(df, session_col = "order") {
+    if (!is.data.frame(df) || nrow(df) == 0) return(NULL)
+    df <- df %>% mutate(participant = tolower(as.character(participant)))
+    if (longitudinal) {
+      if (!session_col %in% names(df) || !"font" %in% names(df)) return(NULL)
+      df$order <- as.integer(df[[session_col]])
+      if ("phase" %in% names(df)) df <- df %>% filter(is.na(phase) | phase != "training")
+    }
+    df
+  }
+  collapse <- function(df, value, name, type = NULL) {
+    if (is.null(df) || nrow(df) == 0 || !value %in% names(df)) return(NULL)
+    df$.v <- suppressWarnings(as.numeric(df[[value]]))
+    if (is.null(type)) {
+      df %>%
+        group_by(across(all_of(keys))) %>%
+        summarize(!!name := mean(.v, na.rm = TRUE), .groups = "drop")
+    } else {
+      df %>%
+        mutate(.type = type) %>%
+        group_by(across(all_of(c(keys, ".type")))) %>%
+        summarize(.v = mean(.v, na.rm = TRUE), .groups = "drop") %>%
+        pivot_wider(names_from = .type, values_from = .v)
+    }
+  }
+  ecc_type <- function(df, foveal, peripheral) {
+    ifelse(suppressWarnings(as.numeric(df$targetEccentricityXDeg)) == 0, foveal, peripheral)
+  }
+
+  crowding <- prep(allData$crowding)
+  acuity <- prep(allData$acuity)
+  parts <- list(
+    if (!is.null(crowding)) collapse(
+      crowding, "log_crowding_distance_deg", NULL,
+      ecc_type(crowding, "log foveal crowding", "log peripheral crowding")
+    ),
+    if (!is.null(acuity)) collapse(
+      acuity, "questMeanAtEndOfTrialsLoop", NULL,
+      ecc_type(acuity, "log foveal acuity", "log peripheral acuity")
+    ),
+    collapse(prep(allData$rsvp), "block_avg_log_WPM", "log rsvp"),
+    collapse(prep(allData$reading, "session_index"), "log_WPM", "log reading")
+  )
+  if (longitudinal) {
+    parts <- c(parts, list(
+      collapse(prep(allData$comfort, "session_index"), "questionAndAnswerResponse", "comfort"),
+      collapse(prep(allData$beauty, "session_index"), "questionAndAnswerResponse", "beauty"),
+      collapse(prep(allData$familiarity, "session_index"), "questionAndAnswerResponse", "familiarity")
+    ))
+  }
+  parts <- Filter(function(p) is.data.frame(p) && nrow(p) > 0, parts)
+  table <- if (length(parts) == 0) {
+    tibble(participant = character())
+  } else {
+    Reduce(function(a, b) full_join(a, b, by = keys), parts)
+  }
+  list(table = table, keys = keys, longitudinal = longitudinal)
+}
+
 getCorrMatrix <- function(allData, pretest) {
   if (nrow(pretest) > 0) {
     pretest_for_corr <- pretest %>%
@@ -490,59 +563,25 @@ getCorrMatrix <- function(allData, pretest) {
     pretest_for_corr <- tibble()
   }
 
-  rsvp_speed <- allData$rsvp
-  crowding <- allData$crowding
-  age <- allData$age %>% select(-Grade)
-  acuity <- allData$acuity %>%
-    rename('log_acuity'='questMeanAtEndOfTrialsLoop') %>% 
-    mutate(type=ifelse(
-      targetEccentricityXDeg == 0,
-      'log foveal acuity',
-      'log peripheral acuity'
-    ),
-    participant = tolower(participant)
-    ) %>% 
-    group_by(participant, type) %>% 
-    summarize(log_acuity = mean(log_acuity),
-              .groups="drop") %>% 
-    pivot_wider(names_from=type, values_from = log_acuity)
- 
-  
-  crowding <- crowding %>% mutate(type=ifelse(
-    targetEccentricityXDeg == 0,
-    'log foveal crowding',
-    'log peripheral crowding'
-  ),
-  participant = tolower(participant)) %>% 
-    group_by(participant,type) %>% 
-    summarize(log_crowding_distance_deg = mean(log_crowding_distance_deg),
-              .groups="drop") %>% 
-    pivot_wider(names_from=type, values_from = log_crowding_distance_deg)
-  
-  reading <- allData$reading %>%
-    mutate(participant = tolower(participant)) %>%
-    group_by(participant, block_condition) %>% 
-    summarize(log_WPM = mean(log_WPM,na.rm=T),
-              .groups="drop") %>% 
-    rename('log reading' = 'log_WPM' ) %>% 
-    select(participant, `log reading`)
-  
-  crowdingW <- crowding %>% 
-    full_join(acuity, by = 'participant') %>% 
-    mutate(participant = tolower(participant)) %>% 
-    full_join(rsvp_speed %>% select(participant, block_avg_log_WPM) %>% mutate(participant = tolower(participant)), by = 'participant') %>% 
-    full_join(reading, by = 'participant', relationship = 'many-to-many')
-  
+  age <- allData$age %>% select(-any_of("Grade"))
+  obs <- corr_matrix_observations(allData)
+  keys <- obs$keys
+  crowdingW <- obs$table
+
   if (nrow(pretest) > 0) {
     crowdingW <- crowdingW %>% 
       full_join(pretest_for_corr, by = 'participant')
   }
-  if (!'Age' %in% names(crowdingW)) {
-    crowdingW <- crowdingW %>% full_join(age %>% mutate(participant = tolower(participant)), by = 'participant', relationship = 'many-to-many')
+  if (!'Age' %in% names(crowdingW) && nrow(age) > 0) {
+    age_one <- age %>%
+      mutate(participant = tolower(participant)) %>%
+      group_by(participant) %>%
+      summarize(age = dplyr::first(stats::na.omit(age)), .groups = "drop")
+    crowdingW <- crowdingW %>% full_join(age_one, by = 'participant')
   }
   
   crowdingW <- crowdingW %>% 
-    rename('log rsvp' = 'block_avg_log_WPM') %>% 
+    select(-any_of(keys)) %>% 
     select_if(is.numeric) %>% 
     select(where(~sum(!is.na(.)) > 0))
   
@@ -610,7 +649,14 @@ getCorrMatrix <- function(allData, pretest) {
     colors      = c("white")
   ) +
     theme_bw() +
-    labs(subtitle = "Correlations", x = NULL, y = NULL) +
+    labs(
+      subtitle = if (isTRUE(obs$longitudinal)) {
+        "Correlations (font × session)"
+      } else {
+        "Correlations"
+      },
+      x = NULL, y = NULL
+    ) +
     ggpp::geom_text_npc(
       aes(npcx = "left", npcy = "top",
           label = paste0("N=", max(n_mat))),
@@ -641,7 +687,14 @@ getCorrMatrix <- function(allData, pretest) {
     na.value = "white"
   ) +
     theme_bw() +
-    labs(subtitle = "N (Non-missing Pairs)", x = NULL, y = NULL) +
+    labs(
+      subtitle = if (isTRUE(obs$longitudinal)) {
+        "N (font × session pairs)"
+      } else {
+        "N (Non-missing Pairs)"
+      },
+      x = NULL, y = NULL
+    ) +
     theme(
       legend.position = "none",
       axis.text.x     = element_text(angle = 30, vjust = 1, hjust = 1),
