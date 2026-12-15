@@ -1,7 +1,7 @@
 plotsTabUI <- function(maxPlotsHistSlots = 36,
                        maxPlotsAgeSlots = 12,
                        maxPlotsScatterSlots = 30,
-                       maxPlotsViolinSlots = 12,
+                       maxPlotsViolinSlots = 14,
                        maxPlotsFontComparisonSlots = 10,
                        maxPlotsPersianPhaseSlots = 24) {
 

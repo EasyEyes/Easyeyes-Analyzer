@@ -18,7 +18,7 @@ create_violin_plot <- function(data, ylabel, title, xlimits = NULL,
                                use_log_scale = FALSE,
                                axis_label_scale = 1,
                                color_by_phrase_group = FALSE,
-                               group_by = c("font", "participant")) {
+                               group_by = c("font", "participant", "sound")) {
   group_by <- match.arg(group_by)
   p <- NULL
 
@@ -54,6 +54,24 @@ create_violin_plot <- function(data, ylabel, title, xlimits = NULL,
           filter(is.finite(y))
         x_lab <- "Participant"
         x_angle <- 90
+        n_groups <- nrow(group_labels)
+      } else if (group_by == "sound") {
+        # One violin per distracting sound (Silence first); N = participants.
+        group_labels <- data %>%
+          group_by(sound_name) %>%
+          summarise(n_participants = n_distinct(participant), .groups = "drop") %>%
+          mutate(
+            label = paste0(sound_name, " (N=", n_participants, ")"),
+            sound_factor = factor(sound_name, levels = rsvp_sound_name_levels(sound_name))
+          ) %>%
+          arrange(sound_factor)
+
+        plot_data <- data %>%
+          left_join(group_labels, by = "sound_name") %>%
+          mutate(group_label = factor(label, levels = group_labels$label)) %>%
+          filter(is.finite(y))
+        x_lab <- "Sound name"
+        x_angle <- 45
         n_groups <- nrow(group_labels)
       } else {
         # Calculate participant count by font

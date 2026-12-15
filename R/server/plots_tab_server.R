@@ -120,7 +120,7 @@ register_plots_tab_server <- function(output,
                                       maxPlotsHistSlots = 36,
                                       maxPlotsAgeSlots = 12,
                                       maxPlotsScatterSlots = 30,
-                                      maxPlotsViolinSlots = 12,
+                                      maxPlotsViolinSlots = 14,
                                       maxPlotsFontComparisonSlots = 10,
                                       maxPlotsPersianPhaseSlots = 24) {
 
@@ -310,6 +310,11 @@ register_plots_tab_server <- function(output,
     plot_calls <- list(
       list(plot = violins$reading, fname = 'reading-violin-by-font-plot', keep_colors = FALSE),
       list(plot = violins$rsvp, fname = 'rsvp-violin-by-font-plot', keep_colors = FALSE),
+      list(
+        plot = plot_rsvp_speed_violin_by_sound(files()$data_list, files()$summary_list),
+        fname = 'rsvp-violin-by-sound-plot',
+        keep_colors = FALSE
+      ),
       list(plot = violins$crowding, fname = 'crowding-violin-by-font-plot', keep_colors = FALSE),
       list(plot = violins$crowding_by_participant, fname = 'crowding-violin-by-participant-plot', keep_colors = FALSE),
       list(plot = violins$acuity, fname = 'acuity-violin-by-font-plot', keep_colors = FALSE),
@@ -637,14 +642,6 @@ register_plots_tab_server <- function(output,
       list(
         plot = color_transparency$separability_m4,
         fname = "color-rsvp-separability-pred-vs-actual-M4"
-      ),
-      list(
-        plot = color_transparency$speed_today_vs_yesterday,
-        fname = "color-rsvp-speed-today-vs-yesterday"
-      ),
-      list(
-        plot = color_transparency$threshold_today_vs_yesterday,
-        fname = "color-rsvp-threshold-today-vs-yesterday"
       ),
       list(
         plot = color_transparency$unique_hue_xy,
@@ -2134,6 +2131,15 @@ register_plots_tab_server <- function(output,
             if (isolate(scatterRenderedCount()) < ii) scatterRenderedCount(ii)
           },
           render_fn = function() {
+            if (isTRUE(attr(scatterDiagrams()$plotList[[ii]], "plots_download_only", exact = TRUE))) {
+              mark_stage_rendered(
+                scatterRenderedCount,
+                ii,
+                "Plotting scatter diagrams …",
+                min(length(scatterDiagrams()$plotList), maxPlotsScatterSlots)
+              )
+              return(render_blank_png_response())
+            }
             app_profile_time(app_profiler, plots_profile_image_label("scatter", ii, scatterDiagrams()$fileNames), {
               tryCatch({
                 plot_obj <- scatterDiagrams()$plotList[[ii]]

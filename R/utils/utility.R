@@ -1135,12 +1135,9 @@ apply_direct_png_theme <- function(plot,
     attr(png_plot, "color_rsvp_plot") <- TRUE
   }
 
-  # Color-RSVP log panels (3 cm/decade) need shrunk type after the Plots PNG
-  # theme. Hue XY / equiluminance set color_rsvp_large_text and keep the same
-  # Plots PNG sizes as ordinary scatter/violin plots — do not shrink them.
+  # Color RSVP panels need compact type after the Plots PNG theme (subtitle
+  # ~36, axis ~20–28). Optional color_rsvp_large_text keeps the large sizes.
   if (is_color_rsvp && isTRUE(color_rsvp_large_text)) {
-    # Tighten legend row packing only; leave subtitle/axis/legend text sizes
-    # from the Plots PNG theme (subtitle ~36, axis ~20–28, legend ~20).
     png_plot <- png_plot + ggplot2::theme(
       legend.key.spacing.y = grid::unit(0, "pt"),
       legend.spacing.y = grid::unit(2, "pt"),
@@ -1471,6 +1468,17 @@ render_plots_display_png <- function(plot,
     width = geom$disp_w,
     height = if (is.null(disp_h)) round(geom$png_h / geom$scale) else as.numeric(disp_h)[1]
   )
+}
+
+# 1 px transparent image for slots that show only a title and Download button.
+# The slot still renders, so the progressive render gate moves on.
+render_blank_png_response <- function() {
+  outfile <- tempfile(fileext = ".png")
+  grDevices::png(outfile, width = 1, height = 1, bg = "transparent")
+  graphics::par(mar = c(0, 0, 0, 0))
+  graphics::plot.new()
+  grDevices::dev.off()
+  list(src = outfile, contenttype = "image/png", width = 1, height = 1, alt = "")
 }
 
 # Helper: return a PNG image response for renderImage using ragg

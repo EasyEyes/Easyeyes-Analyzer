@@ -1,10 +1,11 @@
-# Run from the repo root: Rscript tests/colorRsvpDayCompare.test.R
+# Run from the repo root: Rscript tests/colorRsvpHueLuminance.test.R
 suppressPackageStartupMessages({
   library(dplyr)
   library(purrr)
   library(tibble)
   library(ggplot2)
 })
+source("R/plot/font_comparision_plots.R")
 source("R/plot/color_transparency_plots.R")
 
 blue <- srgb_to_xyY(0, 0, 1)
@@ -95,22 +96,6 @@ day27 <- session_rows("ColorRsvp27", "66cb2e0bd2169db778550269", TRUE)
 only26 <- session_rows("ColorRsvp26", "aaaaaaaaaaaaaaaaaaaaaaaa")
 data_list <- list(day26, day27, only26)
 
-spd <- color_rsvp_day_speed_pairs(data_list)
-stopifnot(
-  nrow(spd) == 3L,
-  setequal(spd$text_color, c("Red", "White", "Black")),
-  all(spd$person_id == "66cb2e0bd2169db778550269"),
-  abs(spd$earlier_wpm[spd$text_color == "Red"] - 50) < 1e-6,
-  abs(spd$later_wpm[spd$text_color == "White"] - 80) < 1e-6
-)
-
-thr <- color_rsvp_day_threshold_pairs(data_list)
-stopifnot(
-  nrow(thr) == 2L,
-  abs(thr$earlier_threshold[thr$text_color == "Red"] - 0.2) < 1e-6,
-  abs(thr$later_threshold[thr$text_color == "Black"] - 0.4) < 1e-6
-)
-
 hues <- color_rsvp_saved_color_settings(data_list, "hue")
 stopifnot(
   all(hues$text_color == "Red"),
@@ -125,75 +110,44 @@ stopifnot(
 )
 
 plots <- list(
-  plot_color_rsvp_speed_today_vs_yesterday(data_list),
-  plot_color_rsvp_threshold_today_vs_yesterday(data_list),
-  plot_color_rsvp_unique_hue_xy(data_list),
-  plot_color_rsvp_unique_hue_table(data_list),
-  plot_color_rsvp_equiluminance_y(data_list)
+  hue_xy = plot_color_rsvp_unique_hue_xy(data_list),
+  hue_table = plot_color_rsvp_unique_hue_table(data_list),
+  luminance = plot_color_rsvp_equiluminance_y(data_list)
 )
 stopifnot(all(vapply(plots, inherits, logical(1), "ggplot")))
 # Archives share one panel; the person in both archives counts once.
-hue_d <- plots[[3]]$data
-lum_d <- plots[[5]]$data
+hue_d <- plots$hue_xy$data
+lum_d <- plots$luminance$data
 stopifnot(
-  is.null(plots[[3]]$facet$params$facets),
+  is.null(plots$hue_xy$facet$params$facets),
   nrow(hue_d) == 2L,
   color_rsvp_n_participants(hue_d) == 2L,
   hue_d$n_sessions[hue_d$person_id == "66cb2e0bd2169db778550269"] == 2L,
   color_rsvp_n_participants(lum_d) == 2L
 )
-hue_built <- ggplot2::ggplot_build(plots[[3]])$layout$panel_params[[1]]
+hue_built <- ggplot2::ggplot_build(plots$hue_xy)$layout$panel_params[[1]]
 stopifnot(abs(
-  attr(plots[[3]], "color_rsvp_panel_w_in") / diff(hue_built$x.range) -
-    attr(plots[[3]], "color_rsvp_panel_h_in") / diff(hue_built$y.range)
+  attr(plots$hue_xy, "color_rsvp_panel_w_in") / diff(hue_built$x.range) -
+    attr(plots$hue_xy, "color_rsvp_panel_h_in") / diff(hue_built$y.range)
 ) < 1e-9)
 
-tab <- attr(plots[[4]], "hue_table")
+# The table is download-only on the Plots tab.
+tab <- attr(plots$hue_table, "hue_table")
 stopifnot(
   nrow(tab) == 3L,
-  all(c("prolific_id", "x", "y") %in% names(tab))
+  all(c("prolific_id", "x", "y") %in% names(tab)),
+  isTRUE(attr(plots$hue_table, "plots_download_only"))
 )
 
-# Any two archives are compared, with the lower number on x.
-other_days <- list(
-  session_rows("ColorRsvp17", "66cb2e0bd2169db778550269"),
-  session_rows("ColorRsvp21", "66cb2e0bd2169db778550269", TRUE)
-)
-other_spd <- color_rsvp_day_speed_pairs(other_days)
-other_speed_plot <- plot_color_rsvp_speed_today_vs_yesterday(other_days)
+# The archive-vs-archive speed and threshold scatters were removed.
+all_plots <- plot_color_transparency_plots(data_list)
 stopifnot(
-  nrow(other_spd) == 3L,
-  all(other_spd$earlier_experiment == "ColorRsvp17"),
-  all(other_spd$later_experiment == "ColorRsvp21"),
-  inherits(other_speed_plot, "ggplot"),
-  grepl("ColorRsvp17 vs ColorRsvp21", other_speed_plot$labels$subtitle, fixed = TRUE),
-  grepl("Mean reading speed", other_speed_plot$labels$subtitle, fixed = TRUE)
-)
-stopifnot(
-  grepl(
-    "ColorRsvp26 vs ColorRsvp27",
-    plot_color_rsvp_threshold_today_vs_yesterday(data_list)$labels$subtitle,
-    fixed = TRUE
-  )
+  !any(c("speed_today_vs_yesterday", "threshold_today_vs_yesterday") %in% names(all_plots)),
+  !exists("plot_color_rsvp_speed_today_vs_yesterday"),
+  !exists("plot_color_rsvp_threshold_today_vs_yesterday")
 )
 
-# One archive, or three archives, is not a comparison.
-stopifnot(
-  is.null(plot_color_rsvp_speed_today_vs_yesterday(list(day26))),
-  is.null(plot_color_rsvp_threshold_today_vs_yesterday(list(day26)))
-)
-mixed <- list(
-  day26,
-  day27,
-  session_rows("PersianFontsRsvp221", "66cb2e0bd2169db778550269")
-)
-stopifnot(
-  nrow(color_rsvp_day_speed_pairs(mixed)) == 0L,
-  is.null(plot_color_rsvp_speed_today_vs_yesterday(mixed)),
-  is.null(plot_color_rsvp_threshold_today_vs_yesterday(mixed))
-)
-
-# A non-color archive has neither the pair nor the hue blocks.
+# A non-color archive has no hue blocks.
 plain <- list(tibble(
   participant = "P",
   experiment = "Acuity24Fonts",
@@ -202,20 +156,16 @@ plain <- list(tibble(
   questMeanAtEndOfTrialsLoop = -0.3
 ))
 stopifnot(
-  is.null(plot_color_rsvp_speed_today_vs_yesterday(plain)),
-  is.null(plot_color_rsvp_threshold_today_vs_yesterday(plain)),
   is.null(plot_color_rsvp_unique_hue_xy(plain)),
   is.null(plot_color_rsvp_unique_hue_table(plain)),
   is.null(plot_color_rsvp_equiluminance_y(plain))
 )
 other_plots <- plot_color_transparency_plots(plain)
 stopifnot(
-  is.null(other_plots$speed_today_vs_yesterday),
-  is.null(other_plots$threshold_today_vs_yesterday),
   is.null(other_plots$unique_hue_xy),
   is.null(other_plots$equiluminance_y)
 )
 empty_plots <- plot_color_transparency_plots(list())
-stopifnot(is.null(empty_plots$speed_today_vs_yesterday))
+stopifnot(is.null(empty_plots$unique_hue_xy))
 
-cat("colorRsvpDayCompare: ok\n")
+cat("colorRsvpHueLuminance: ok\n")

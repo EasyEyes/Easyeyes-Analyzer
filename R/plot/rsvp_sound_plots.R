@@ -1,16 +1,48 @@
 # RSVP reading speed vs distracting sound name (Emmalina).
-# Conditions look like "RSVP Silence", "RSVP White Noise", …; practice is skipped.
+# A condition counts only when soundBackground is set (wav / file name). That
+# keeps Color RSVP and other RSVP studies without background sound out of these
+# plots. The axis label prefers the friendly name in conditionName
+# ("RSVP White Noise" → "White Noise"); if that is missing, the soundBackground
+# file stem is used. Practice is skipped.
 # Speed is Quest log10(duration sec) → WPM = 10^(log10(60) - questMean).
 
-parse_rsvp_sound_name <- function(condition_name) {
+rsvp_sound_background_label <- function(sound_background) {
+  sb <- trimws(as.character(sound_background))
+  out <- rep(NA_character_, length(sb))
+  ok <- !is.na(sb) & nzchar(sb)
+  out[ok] <- tools::file_path_sans_ext(basename(sb[ok]))
+  out[ok & !nzchar(out)] <- NA_character_
+  out
+}
+
+# Friendly name from conditionName, only when soundBackground is present.
+parse_rsvp_sound_name <- function(condition_name, sound_background = NULL) {
   cn <- trimws(as.character(condition_name))
-  ok <- !is.na(cn) &
+  n <- length(cn)
+  if (is.null(sound_background)) {
+    has_sound <- rep(TRUE, n)
+  } else {
+    sb <- trimws(as.character(sound_background))
+    if (length(sb) == 1L && n > 1L) sb <- rep(sb, n)
+    has_sound <- !is.na(sb) & nzchar(sb)
+  }
+  ok <- has_sound &
+    !is.na(cn) &
     grepl("^RSVP[[:space:]]+", cn, ignore.case = TRUE) &
-    !grepl("practice", cn, ignore.case = TRUE)
-  out <- rep(NA_character_, length(cn))
+    !grepl("practice", cn, ignore.case = TRUE) &
+    # Color RSVP and similar: not a background-sound condition name.
+    !grepl("fontTransparency|threshold", cn, ignore.case = TRUE)
+  out <- rep(NA_character_, n)
   out[ok] <- sub("(?i)^RSVP[[:space:]]+", "", cn[ok], perl = TRUE)
   out[ok] <- trimws(out[ok])
   out[ok & !nzchar(out)] <- NA_character_
+  # If the RSVP condition name is not a friendly sound label, use the file stem.
+  need_fallback <- has_sound & is.na(out) &
+    grepl("^RSVP[[:space:]]+", cn, ignore.case = TRUE) &
+    !grepl("practice", cn, ignore.case = TRUE)
+  if (any(need_fallback) && !is.null(sound_background)) {
+    out[need_fallback] <- rsvp_sound_background_label(sound_background)[need_fallback]
+  }
   out
 }
 
@@ -36,7 +68,7 @@ rsvp_sound_session_quest_ends <- function(df, sm = NULL) {
     fill_cols <- intersect(
       c(
         "thresholdParameter", "targetKind", "block", "block_condition",
-        "participant", "ProlificParticipantID"
+        "participant", "ProlificParticipantID", "soundBackground"
       ),
       names(df)
     )
@@ -103,7 +135,12 @@ rsvp_sound_session_quest_ends <- function(df, sm = NULL) {
       } else {
         NA_character_
       },
-      sound_name = parse_rsvp_sound_name(conditionName)
+      soundBackground = if ("soundBackground" %in% names(.)) {
+        trimws(as.character(soundBackground))
+      } else {
+        NA_character_
+      },
+      sound_name = parse_rsvp_sound_name(conditionName, soundBackground)
     )
 }
 
@@ -289,4 +326,23 @@ plot_rsvp_speed_vs_sound <- function(data_list, summary_list = NULL) {
   attr(p, "plots_display_width_in") <- max(7, 1.4 * length(levels) + 2)
   attr(p, "plots_display_height_in") <- 6.5
   p
+}
+
+# Violin of RSVP WPM per sound name: one point per person × sound.
+plot_rsvp_speed_violin_by_sound <- function(data_list, summary_list = NULL) {
+  d <- extract_rsvp_sound_speeds(data_list, summary_list)
+  if (nrow(d) == 0) return(NULL)
+
+  d <- d %>%
+    dplyr::group_by(person_id, sound_name) %>%
+    dplyr::summarize(y = exp(mean(log(wpm), na.rm = TRUE)), .groups = "drop") %>%
+    dplyr::mutate(participant = person_id)
+
+  create_violin_plot(
+    d,
+    "RSVP Reading Speed (word/min)",
+    "RSVP Reading Speed by Sound",
+    use_log_scale = TRUE,
+    group_by = "sound"
+  )
 }
