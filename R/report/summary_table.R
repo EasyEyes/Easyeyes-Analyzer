@@ -359,6 +359,169 @@ session_long_task_sec <- function(df) {
   )
 }
 
+empty_session_diagnostics <- function() {
+  tibble(
+    participant = character(),
+    date = character(),
+    diagnostics = character()
+  )
+}
+
+# longTaskSec cell: JSON list of [startSec, durationSec] pairs (Gedion / EasyEyes).
+parse_long_task_stall_pairs <- function(cell) {
+  if (is.null(cell) || length(cell) == 0 || (length(cell) == 1 && is.na(cell))) {
+    return(numeric(0))
+  }
+  if (is.list(cell) && !is.data.frame(cell) && !is.character(cell)) {
+    return(unlist(lapply(cell, parse_long_task_stall_pairs), use.names = FALSE))
+  }
+  text <- trimws(as.character(cell)[[1]])
+  if (!nzchar(text) || !startsWith(text, "[")) {
+    return(numeric(0))
+  }
+  parsed <- tryCatch(jsonlite::fromJSON(text), error = function(e) NULL)
+  if (is.null(parsed)) {
+    return(numeric(0))
+  }
+  if (is.matrix(parsed) && ncol(parsed) >= 2) {
+    durs <- suppressWarnings(as.numeric(parsed[, 2]))
+    return(durs[is.finite(durs)])
+  }
+  if (is.data.frame(parsed) && ncol(parsed) >= 2) {
+    durs <- suppressWarnings(as.numeric(parsed[[2]]))
+    return(durs[is.finite(durs)])
+  }
+  if (!is.list(parsed)) {
+    return(numeric(0))
+  }
+  durs <- vapply(parsed, function(entry) {
+    if (is.null(entry)) {
+      return(NA_real_)
+    }
+    if (is.numeric(entry) && length(entry) >= 2) {
+      return(suppressWarnings(as.numeric(entry[[2]])))
+    }
+    if (is.list(entry) && length(entry) >= 2) {
+      return(suppressWarnings(as.numeric(entry[[2]])))
+    }
+    NA_real_
+  }, numeric(1))
+  durs[is.finite(durs)]
+}
+
+row_stall_durations <- function(df, i) {
+  if ("longTaskSec" %in% names(df)) {
+    durs <- parse_long_task_stall_pairs(df$longTaskSec[[i]])
+    if (length(durs) > 0) {
+      return(durs)
+    }
+  }
+  if ("longTaskSecs" %in% names(df)) {
+    durs <- parse_long_task_secs_cell(df$longTaskSecs[[i]])
+    if (length(durs) > 0) {
+      return(durs)
+    }
+  }
+  if ("longTaskDurationSec" %in% names(df)) {
+    d <- suppressWarnings(as.numeric(df$longTaskDurationSec[[i]]))
+    if (length(d) >= 1 && is.finite(d[[1]])) {
+      return(d[[1]])
+    }
+  }
+  if ("longTask" %in% names(df)) {
+    return(parse_long_task_json_sec(df$longTask[[i]]))
+  }
+  numeric(0)
+}
+
+finite_posix_sec <- function(df) {
+  if (is.null(df) || nrow(df) == 0 || !"PosixSec" %in% names(df)) {
+    return(integer(0))
+  }
+  which(vapply(seq_len(nrow(df)), function(i) {
+    is.finite(suppressWarnings(as.numeric(df$PosixSec[[i]])))
+  }, logical(1)))
+}
+
+format_session_diagnostics <- function(flicker_hz, busy_pct, graphics_lost) {
+  parts <- character()
+  if (length(flicker_hz) == 1L && is.finite(flicker_hz)) {
+    rounded <- round(flicker_hz, 1)
+    hz_txt <- if (abs(rounded - round(rounded)) < 1e-9) {
+      sprintf("%.0f Hz", rounded)
+    } else {
+      sprintf("%.1f Hz", rounded)
+    }
+    parts <- c(parts, hz_txt)
+  }
+  if (length(busy_pct) == 1L && is.finite(busy_pct)) {
+    rounded <- round(busy_pct, 1)
+    busy_txt <- if (abs(rounded - round(rounded)) < 1e-9) {
+      sprintf("%.0f%% busy", rounded)
+    } else {
+      sprintf("%.1f%% busy", rounded)
+    }
+    parts <- c(parts, busy_txt)
+  }
+  parts <- c(parts, if (isTRUE(graphics_lost)) "graphics lost" else "no loss")
+  paste(parts, collapse = " · ")
+}
+
+# One compact Sessions cell: flicker Hz · browser busy % · graphics lost?
+# Mirrors Gedion's session_diagnostics.py (session-level summaries from CSV).
+session_diagnostics_from_df <- function(df) {
+  if (is.null(df) || nrow(df) == 0 || !"participant" %in% names(df)) {
+    return(empty_session_diagnostics())
+  }
+  participant <- as.character(df$participant[[1]])
+  date <- if ("date" %in% names(df)) {
+    dates <- as.character(df$date)
+    dates <- dates[!is.na(dates) & dates != ""]
+    if (length(dates) > 0) dates[[1]] else NA_character_
+  } else {
+    NA_character_
+  }
+
+  flicker_hz <- NA_real_
+  if ("adjustToEquiluminanceFrameRateHz" %in% names(df)) {
+    rates <- suppressWarnings(as.numeric(df$adjustToEquiluminanceFrameRateHz))
+    rates <- rates[is.finite(rates)]
+    if (length(rates) > 0) {
+      flicker_hz <- stats::median(rates)
+    }
+  }
+
+  busy_pct <- NA_real_
+  timed_idx <- finite_posix_sec(df)
+  if (length(timed_idx) >= 2L) {
+    first_t <- suppressWarnings(as.numeric(df$PosixSec[[timed_idx[[1]]]]))
+    last_t <- suppressWarnings(as.numeric(df$PosixSec[[timed_idx[[length(timed_idx)]]]]))
+    session_sec <- last_t - first_t
+    # Exclude the last timed row: a session can end stuck on it.
+    stall_sec <- sum(vapply(
+      timed_idx[-length(timed_idx)],
+      function(i) sum(row_stall_durations(df, i)),
+      numeric(1)
+    ))
+    if (is.finite(session_sec) && session_sec > 0) {
+      busy_pct <- 100 * stall_sec / session_sec
+    }
+  }
+
+  graphics_lost <- FALSE
+  if (all(c("canvasContextLostSec", "canvasContextRebuiltSec") %in% names(df))) {
+    lost <- suppressWarnings(as.numeric(df$canvasContextLostSec))
+    rebuilt <- suppressWarnings(as.numeric(df$canvasContextRebuiltSec))
+    graphics_lost <- any(is.finite(lost) & is.finite(rebuilt))
+  }
+
+  tibble(
+    participant = participant,
+    date = date,
+    diagnostics = format_session_diagnostics(flicker_hz, busy_pct, graphics_lost)
+  )
+}
+
 empty_log_font <- function() {
   tibble(
     `Pavlovia session ID` = character(),
@@ -474,6 +637,7 @@ collect_summary_table_inputs <- function(data_list) {
   font_chunks <- list()
   params_chunks <- list()
   long_task_chunks <- list()
+  diagnostics_chunks <- list()
   camera_attempt_chunks <- list()
   comment_chunks <- list()
   all_files_chunks <- list()
@@ -490,6 +654,7 @@ collect_summary_table_inputs <- function(data_list) {
       font = font_chunks,
       params = params_chunks,
       longTaskSec = long_task_chunks,
+      diagnostics = diagnostics_chunks,
       cameraAttempt = camera_attempt_chunks,
       comments = comment_chunks,
       all_files = all_files_chunks,
@@ -547,6 +712,9 @@ collect_summary_table_inputs <- function(data_list) {
 
     # --- longTaskSec (Sessions): longTaskSecs (new) or longTask (old) ---
     long_task_chunks[[length(long_task_chunks) + 1]] <- session_long_task_sec(df)
+
+    # --- diagnostics (Sessions): flicker Hz · busy % · graphics lost ---
+    diagnostics_chunks[[length(diagnostics_chunks) + 1]] <- session_diagnostics_from_df(df)
 
     # --- cameraAttempt (latest snapshot only; older CSVs have no column) ---
     camera_attempt <- collect_camera_attempt(df)
@@ -768,6 +936,7 @@ collect_summary_table_inputs <- function(data_list) {
     font = font_chunks,
     params = params_chunks,
     longTaskSec = long_task_chunks,
+    diagnostics = diagnostics_chunks,
     cameraAttempt = camera_attempt_chunks,
     comments = comment_chunks,
     all_files = all_files_chunks,
@@ -958,6 +1127,27 @@ generate_summary_table <- function(data_list, stairs, pretest, prolific) {
     ) %>%
     rename("Pavlovia session ID" = "participant")
 
+  diagnostics <- bind_rows_or_empty(chunks$diagnostics)
+  if (is.null(diagnostics) || nrow(diagnostics) == 0 ||
+        !all(c("participant", "date", "diagnostics") %in% names(diagnostics))) {
+    diagnostics <- empty_session_diagnostics()
+  }
+  diagnostics <- diagnostics %>%
+    mutate(
+      participant = as.character(participant),
+      date = as.character(date),
+      diagnostics = as.character(diagnostics)
+    ) %>%
+    group_by(participant, date) %>%
+    summarize(
+      diagnostics = {
+        parts <- diagnostics[!is.na(diagnostics) & diagnostics != ""]
+        if (length(parts) == 0) "" else parts[[1]]
+      },
+      .groups = "drop"
+    ) %>%
+    rename("Pavlovia session ID" = "participant")
+
   cameraAttempt <- summarize_camera_attempts(chunks$cameraAttempt) %>%
     rename("Pavlovia session ID" = "participant")
 
@@ -1121,10 +1311,12 @@ generate_summary_table <- function(data_list, stairs, pretest, prolific) {
     mutate(deviceMemoryGB_preserved = deviceMemoryGB) %>%
     left_join(params, by = c("Pavlovia session ID", "date")) %>%
     left_join(longTaskSec, by = c("Pavlovia session ID", "date")) %>%
+    left_join(diagnostics, by = c("Pavlovia session ID", "date")) %>%
     left_join(cameraAttempt, by = c("Pavlovia session ID", "date")) %>%
     mutate(
       deviceMemoryGB = deviceMemoryGB_preserved,
       longTaskSec = ifelse(is.na(longTaskSec), "", longTaskSec),
+      diagnostics = ifelse(is.na(diagnostics), "", diagnostics),
       cameraAttempt = ifelse(is.na(cameraAttempt), "", cameraAttempt)
     ) %>%
     select(-deviceMemoryGB_preserved) %>%
@@ -1148,6 +1340,9 @@ generate_summary_table <- function(data_list, stairs, pretest, prolific) {
 
   if (!"longTaskSec" %in% names(summary_df)) {
     summary_df$longTaskSec <- ""
+  }
+  if (!"diagnostics" %in% names(summary_df)) {
+    summary_df$diagnostics <- ""
   }
   if (!"cameraAttempt" %in% names(summary_df)) {
     summary_df$cameraAttempt <- ""

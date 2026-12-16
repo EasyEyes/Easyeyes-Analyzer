@@ -240,7 +240,7 @@ combineProlific <- function(prolificData, summary_table, pretest){
              `target task`, `threshold parameter`, `target kind`, `Computer 51 deg`,
              Loudspeaker, Microphone, Age, Sex, Nationality, comment, fontSizePx, fixationXYPx,
              fontMaxPx, viewingDistanceCm, fontRenderMaxPx, heapLimitMB, heapTotalAvgMB,
-             mustTrackSec, longTaskSec, goodTrials, badTrials, WebGLVersion,
+             mustTrackSec, longTaskSec, diagnostics, goodTrials, badTrials, WebGLVersion,
              maxTextureSize, maxViewportSize, WebGLUnmaskedRenderer, snapshotsLink, cameraAttempt,
              `Attempt end`)
   return(t)
