@@ -1612,7 +1612,9 @@ plot_color_speed_normalized_geomean_binned <- function(data_list, summary_list =
     ggplot2::labs(
       subtitle = "RSVP reading speed vs.\nthreshold-normalized contrast",
       caption = paste0(
-        "Points: binned geometric means (\u2265 3 readings, \u00b11 SE).\n",
+        "Inclusion: sessions with \u226519 of 28 staircases; first session only ",
+        "per person; drop colors with equiluminance \u22640.\n",
+        "Points: binned geometric means (\u2265 3 readings, \u00b11 SE). ",
         "Lines: sigmoid fits to individual readings."
       ),
       x = "Threshold-normalized contrast",

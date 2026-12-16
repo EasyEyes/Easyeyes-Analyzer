@@ -124,7 +124,13 @@ stopifnot(
 stopifnot(is.null(plot_color_speed_normalized_geomean_binned(list(a_first, c_full))))
 d_full <- session("ColorRsvp28", "dddddddddddddddddddddddd", "11h00.00", wpm_scale = 1.5)
 p <- plot_color_speed_normalized_geomean_binned(list(a_first, c_full, d_full))
-stopifnot(inherits(p, "ggplot"), grepl("^RSVP reading speed vs\\.", p$labels$subtitle))
+stopifnot(
+  inherits(p, "ggplot"),
+  grepl("^RSVP reading speed vs\\.", p$labels$subtitle),
+  grepl("Inclusion:.*19 of 28", p$labels$caption),
+  grepl("first session only", p$labels$caption),
+  grepl("equiluminance", p$labels$caption)
+)
 stopifnot(is.null(plot_color_speed_normalized_geomean_binned(list())))
 
 cat("colorRsvpBinned: ok\n")
