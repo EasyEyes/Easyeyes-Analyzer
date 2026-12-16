@@ -882,7 +882,7 @@ SPLITTING THE DATABASE FORMAT. The EasyEyes “Download results” button has be
 MANUAL OVERRIDE. We can't think of a reason to do so, but the scientist can use the manual control in the Pavlovia dashboard to change the study's results format, overriding whatever was selected in the study spreadsheet.
 
 NOTE: To download a cursor file (_saveCursorPositionBool=TRUE), Pavlovia must use the CSV results format (_pavlovia_Database_ResultsFormatBool=FALSE, the default). Otherwise the cursor data file will not appear. At some point we'll enhance the compiler to raise an error when both are true."
-_pavloviaNewExperimentBool,"_pavloviaNewExperimentBool (default TRUE) can be set to FALSE to reuse the current Pavlovia repository. This is helpful when it's important to retain the same Pavlovia URL for your study, because another study links to it. It's also helpful for users without an institutional Pavlovia license, because assignment of credits in Pavlovia is specific to the repository, so it's more convenient to keep using the same repository.
+_pavloviaNewExperimentBool,"❌ _pavloviaNewExperimentBool (default TRUE) can be set to FALSE to reuse the current Pavlovia repository. This is helpful when it's important to retain the same Pavlovia URL for your study, because another study links to it. It's also helpful for users without an institutional Pavlovia license, because assignment of credits in Pavlovia is specific to the repository, so it's more convenient to keep using the same repository.
 
 Without an institutional license, Pavlovia requires assigning credit (money) to each study before it can run in RUNNING mode. (PILOTING mode is free, but only accessible manually within Pavlovia.) 
 
@@ -893,21 +893,21 @@ If _pavloviaNewExperimentBool=TRUE (the default), then, when EasyEyes compiles y
      Also, any users concerned over the huge proliferation of repos might like to set _pavloviaNewExperimentBool=FALSE to minimize the number of repos created by EasyEyes.
 
 See _pavloviaPreferRunningModeBool for a more advice on working without an institutional Pavlovia site license."
-_pavloviaNewStudyBool,"_pavloviaNewStudyBool (default TRUE) can be set to FALSE to reuse the current Pavlovia repository. This is helpful when it's important to retain the same Pavlovia URL for your study, because another study links to it. It's also helpful for users without an institutional Pavlovia license, because assignment of credits in Pavlovia is specific to the repository, so it's more convenient to keep using the same repository.
+_pavloviaNewStudyBool,"_pavloviaNewStudyBool (default TRUE) can be set to FALSE to reuse the current Pavlovia repository. This is helpful when it's important to retain the same Pavlovia URL for your study. It's also helpful for users without an institutional Pavlovia license, because assignment of credits in Pavlovia is specific to the repository, so it's more convenient to keep using the same repository.
 
 Without an institutional license, Pavlovia requires assigning credit (money) to each study before it can run in RUNNING mode. (PILOTING mode is free, but only accessible manually within Pavlovia.) 
 
-If _pavloviaNewstudyBool=TRUE (the default), then, when EasyEyes compiles your study, EasyEyes appends the smallest possible integer (at least 1) to the spreadsheet filename (without extension) to create a unique (unused) study name. That keeps versions apart, and keeps the data from each version in its own repository. 
-     Setting _pavloviaNewstudyBool=FALSE will reuse the old repo, instead of creating a new repo every time you compile. The downside is that if you collect data, edit the study, and collect more data, the data files will all be together in the same repo, distinguished only by date.
-     When _pavloviaNewstudyBool=FALSE, scientists without an institutional license only need to assign credit the first time they compile (when it's a new repo). Once it has credits, they can keep testing, through countless compiles, without visiting Pavlovia, until the study runs out of credits. 
+If _pavloviaNewStudyBool=TRUE (the default), then, when EasyEyes compiles your study, EasyEyes appends the smallest possible integer (at least 1) to the spreadsheet filename (without extension) to create a unique (unused) study name. That keeps versions apart, and keeps the data from each version in its own repository. 
+     Setting _pavloviaNewStudyBool=FALSE will reuse the old repo, instead of creating a new repo every time you compile. The downside is that if you collect data, edit the study, and collect more data, the data files will all be together in the same repo, distinguished only by date.
+     When _pavloviaNewStudyBool=FALSE, scientists without an institutional license only need to assign credit the first time they compile (when it's a new repo). Once it has credits, they can keep testing, through countless compiles, without visiting Pavlovia, until the study runs out of credits. 
      This flag doesn't affect PILOTING mode, which is always free and can only be used from within Pavlovia. 
-     Also, any users concerned over the huge proliferation of repos might like to set _pavloviaNewstudyBool=FALSE to minimize the number of repos created by EasyEyes.
+     Also, any users concerned over the huge proliferation of repos might like to set _pavloviaNewStudyBool=FALSE to minimize the number of repos created by EasyEyes.
 
-See _pavloviaPreferRunningModeBool for a more advice on working without an institutional Pavlovia site license."
+See _pavloviaPreferRunningModeBool for more advice on working without an institutional Pavlovia site license."
 _pavloviaPreferRunningModeBool,"_pavloviaPreferRunningModeBool helps EasyEyes optimize its behavior by indicating your preference for use of RUNNING or PILOTING mode while testing. Pavlovia offers two modes (RUNNING and PILOTING) for running your study. Remote data collection requires RUNNING mode. PILOTING mode is meant for checking and debugging and runs only from the Pavlovia console on the scientist's computer. The only advantage of the PILOTING mode is that it's always free. Unless your institution has a Pavlovia site license, RUNNING mode costs 22 pence per participant (in 2024), and requires assigning credits (money) in advance to each study. (Setting _pavloviaNewstudy=FALSE allows you to request that EasyEyes keep reusing the same study name, as you compile new versions, so you can assign credits once to the study, when you begin testing, instead of before each compile.) Thus scientists with a site license will always prefer RUNNING mode. Without that license, scientists can save money by using PILOTING mode during development, and switch to RUNNING mode to test remote participants. The parameter _pavloviaPreferRunningModeBool allows you to express your preference. With an institutional site license, you'll always want the default TRUE. Without an institutional site license, you can save money by setting _pavloviaPreferRunningModeBool=FALSE during development, and TRUE for the actual remote testing. Without a site license, if you don't mind the 22 p expense, you can use RUNNING mode throughout (use the default _pavloviaPreferRunningModeBool=TRUE), and set _compileAsNewstudy=FALSE to minimize the frequency at which you must assign credits to the study.
 
 OLD EXPLANATION. Setting _pavloviaPreferRunningModeBool TRUE (the default) streamlines the use of Pavlovia's RUNNING mode, and setting it FALSE streamlines the use of Pavlovia's PILOTING mode. _pavloviaPreferRunningModeBool helps EasyEyes anticipate your preference in optimizing the EasyEyes user interface. EasyEyes uses a Pavlovia repository to hold your study. Pavlovia offers two modes for running your study, PILOTING and RUNNING. PILOTING mode is free, but can only be run directly from the Pavlovia dashboard, which prevents remote testing. RUNNING mode costs 20 pence per participant (this fee is waived if your instititution has a site license), and you get a URL for your study that you can send to your online participants. It is our guess that most EasyEyes users (like current Pavlovia users) will belong to institutions with Pavlovia site licenses, and thus have no usage fee. Thus, for most users, we suggest letting _pavloviaPreferRunningModeBool be TRUE (the default) to streamline the EasyEyes scientist page for RUNNING mode. When _pavloviaPreferRunningModeBool is TRUE, you just submit your table to the EasyEyes compiler to receive your study URL, with no more clicks. That includes setting your study to RUNNING mode in Pavlovia. If _pavloviaPreferRunningModeBool is FALSE, then your study remains in the INACTIVE mode, waiting for you to click the ""Go to Pavlovia"" button, where you'll use the Pavlovia dashboard to set your study to PILOTING mode and run it. (Pavlovia has no API by which EasyEyes could do this for you.) If your study is already in RUNNING mode you can still switch to PILOTING mode."
-_pavloviaSavePartialResultsBool,🕑 _pavloviaSavePartialResultsBool (default TRUE) determines whether partial results are saved. This is a feature in Pavlovia that should be enabled or disabled by EasyEyes using the Pavlovia API. Pavlovia (and EasyEyes) charges one credit per saved session. Incomplete sessions are free if they are not saved.
+_pavloviaSavePartialResultsBool,_pavloviaSavePartialResultsBool (default TRUE) determines whether partial results are saved. This is a feature in Pavlovia that should be enabled or disabled by EasyEyes using the Pavlovia API. Pavlovia (and EasyEyes) charges one credit per saved session. Incomplete sessions are free if they are not saved.
 _phrasesColumnName,"_phrasesColumnName (default empty) accepts a column name (content of cell in top row) in the _phrasesSpreadsheet. That column will be used in replacing each symbolic name that begins with Ⓝ with a phrase.
 
 The compiler will throw an error if the _phrasesColumnName value does not appear in the first row of the _phrasesSpreadsheet.
@@ -933,14 +933,20 @@ mobile
 tablet
 desktop
 The parameter value will be a comma-separated list of none to all of: mobile, tablet, desktop."
-_prolific2RequiredServices,"⭑ _prolific2RequiredServices (no default) [Prolific ""Does your study require any of the following?""] (no default) is a comma-separated list of technical requirements corresponding to this Prolific query, ""Does your study require any of the following?""
+_prolific2RequiredServices,"⭑ _prolific2RequiredServices (default empty) [Prolific ""Does your study require any of the following?""] (no default) is a comma-separated list of technical requirements corresponding to this Prolific query, ""Does your study require any of the following?""
 The parameter value will be a comma-separated list of none to all of: audio, camera, microphone, download."
 _prolific2ScreenerSet,"_prolific2ScreenerSet (default none) allows you, the scientist, to provide the name of a screener set that you created in Prolific. This gives you immediate access to all Prolific parameters, as soon as they appear on Prolific. Using a screener set causes Prolific to ignore all other screener requests, including all the EasyEyes _prolific3XXX and _prolific4XXX parameters. The twenty EasyEyes _prolific3XXX and _prolific4XXX parameters are useful, but represent only a small fraction of the screeners offered by Prolific."
 _prolific2StudyLabel,_prolific2StudyLabel (default empty) provides an optional label (from Prolific's growing list) to help participants select a study.
 _prolific3AllowAfterHours,_prolific3AllowAfterHours (default 0) requires that at least the specified (floating) number of hours pass since completion of the _prolific3AllowCompletedstudy before the participant’s ID is added to the allowList.
-_prolific3AllowCompletedExperiment,"_prolific3AllowCompletedExperiment (default empty) specifies a comma-separated list of studiess (typically just one) in your Pavlovia account. (The compiler will check the study names.) A minimum time _prolific3AllowAfterHours after a participant completes (or has completed) one or more of the named studies, EasyEyes will add their Prolific participant ID to the current study’s allowList. Adding continues until the new study completes. If _prolific3AllowCompletedstudy is not empty, then participants are recruited solely through the allowList. If _prolific3CustomAllowList is not empty, then it adds its IDs to the allowList."
-_prolific3AllowCompletedStudy,"_prolific3AllowCompletedStudy (default empty) specifies a comma-separated list of studies (typically just one) in your Pavlovia account. (The compiler will check the study names.) A minimum time _prolific3AllowAfterHours after a participant completes (or has completed) one or more of the named studies, EasyEyes will add their Prolific participant ID to the current study’s allowList. Adding continues until the new study completes. If _prolific3AllowCompletedstudy is not empty, then participants are recruited solely through the allowList. If _prolific3CustomAllowList is not empty, then it adds its IDs to the allowList."
-_prolific3ApprovalRate,"_prolific3ApprovalRate [Prolific ""Approval rate""] (default 0,100) is a comma-separated list of two numbers (each in the range 0 to 100) that specify the minimum and maximum acceptable precent approval rate of the participant. 
+_prolific3AllowCompletedExperiment,"❌ WILL SOON BE RENAMED _prolific3AllowCompletedStudies.
+_prolific3AllowCompletedExperiment (default empty) specifies a comma-separated list of studies (typically just one) in your Pavlovia account. (The compiler will check the study names.) A minimum time _prolific3AllowAfterHours after a participant completes (or has completed) one or more of the named studies, EasyEyes will add their Prolific participant ID to the current study’s allowList. Adding continues until the new study completes. If _prolific3AllowCompletedExperiment is not empty, then participants are recruited solely through the allowList. If _prolific3CustomAllowList is not empty, then it adds its IDs to the allowList."
+_prolific3AllowCompletedStudies,"🕑 _prolific3AllowCompletedStudies (default empty) specifies a comma-separated list of studies (typically just one) in your Pavlovia account. (The compiler will check the study names.) A minimum time _prolific3AllowAfterHours after a participant completes (or has completed) one or more of the named studies, EasyEyes will add their Prolific participant ID to the current study’s allowList. Adding continues until the new study completes. If _prolific3AllowCompletedStudies is not empty,  then EasyEyes adds its IDs to the allowList, and participants are recruited solely through the allowList. 
+
+THIS IS VERY SIMILAR OR EQUIVALENT TO:
+_prolific3ParticipantInPreviousStudyInclude"
+_prolific3AllowCompletedStudy,"❌ WILL SOON BE RENAMED _prolific3AllowCompletedStudies.
+_prolific3AllowCompletedStudy (default empty) specifies a comma-separated list of studies (typically just one) in your Pavlovia account. (The compiler will check the study names.) A minimum time _prolific3AllowAfterHours after a participant completes (or has completed) one or more of the named studies, EasyEyes will add their Prolific participant ID to the current study’s allowList. Adding continues until the new study completes. If _prolific3AllowCompletedStudy is not empty,  then EasyEyes adds its IDs to the allowList and participants are recruited solely through the allowList."
+_prolific3ApprovalRate,"_prolific3ApprovalRate [Prolific ""Approval rate""] (default 0, 100) is a comma-separated list of two numbers (each in the range 0 to 100) that specify the minimum and maximum acceptable percent approval rate of the participant. 
 Approval Rate
 Approval rate is the percentage of studies for which the participant has been approved. We use the upper bound of the 95% confidence interval to calculate approval rate.
 
@@ -971,7 +977,10 @@ NOTE: _prolific3Location accepts ""Venezuela"" which is automatically converted 
 _prolific3ParticipantInPreviousStudyExclude,"_prolific3ParticipantInPreviousStudyExclude [Prolific ""Exclude participants from previous studies""] (no default) is a comma-separated list of study names (Prolific internal study names) in response to this Prolific prescreening query:
 Exclude participants from previous studies. This screener will exclude all participants from the selected studies regardless of their submission status. Please note this list only includes studies which are completed. Read about how to prevent certain participants from accessing your study."
 _prolific3ParticipantInPreviousStudyInclude,"_prolific3ParticipantInPreviousStudyInclude [Prolific ""Include participants from previous studies""] (no default) is a comma-separated list of study names (Prolific internal study names) in response to this Prolific prescreening query:
-Include participants from previous studies. Only participants with approved submissions will be included. To add participants whose responses weren't approved, please instead use a custom allowlist. Please note this list only includes studies which are completed. Read about how to invite specific participants to your study."
+Include participants from previous studies. Only participants with approved submissions will be included. To add participants whose responses weren't approved, please instead use a custom allowlist. Please note this list only includes studies which are completed. Read about how to invite specific participants to your study.
+
+THIS IS VERY SIMILAR OR EQUIVALENT TO:
+_prolific3AllowCompletedStudies"
 _prolific3StudyDistribution,"_prolific3StudyDistribution [Prolific ""Study distribution""] (default Standard sample) is a comma-separated list of acceptable answers to this Prolific query:
 Study distribution. How do you want to distribute your sample?
 = Representative sample US = representative of USA. Prolific charges more.
@@ -1089,9 +1098,7 @@ _screenColorCheckBool,"_screenColorCheckBool (default FALSE). Asks EasyEyes to u
 2. marks where to rest the photocell on the screen, and 
 3. offers a button for each test. 
 Each test saves a zip file to the Downloads folder holding the measurements (CSV) and a report with a plot."
-_screenColorSpace,"_screenColorSpace (default srgb) selects the color space (srgb or display-p3) of the Canvas used by PIXIJS.
-Color space tagging. Browsers color-manage any tagged canvas, converting the drawing buffer to the display's ICC profile at composite time. WebGL buffers are tagged sRGB by default; setting gl.drawingBufferColorSpace = ""display-p3"" re-tags the buffer so its numeric values are read as Display-P3 coordinates instead. Achromatic values (R=G=B) are identical in both spaces, so grayscale experiments are unaffected.
-TO BE SURE OF sRGB COVERAGE, REQUIRE P3. ChaptGPT says that in November 2026, LaptopMedia reported that 10 of 31 laptops they had tested during the preceding six months covered only 50–57% of sRGB (measured in CIE 1976 coordinates). The other 21 covered 97–100%. A tricky way of being sure of sRGB coverage would be to require P3 coverage (a superset of sRGB), which apparently is accurately reported."
+_screenColorSpace,❌ Use _needColorSpace instead.
 _screenDitherBool,"_screenDitherBool (default FALSE). Spatiotemporal dithering, using the noisy-bit method of Rémy Allard and Jocelyn Faubert (2008). Even with a perfect float pipeline internally, the panel is usually 8-bit, so the smallest step we can present is 1/255. (Note, as of 2026, new panels are more often 10-bit.)  The method adds ±0.5 LSB of uniform noise to every pixel on every frame, immediately before the hardware quantizes, so the expected output equals the requested value instead of snapping to a bin center. No pixel on any frame carries more than 8 bits; what changes is the average, and the visual system integrates over both space and time. That buys roughly 2 to 3 effective extra bits at 60 Hz, paid for with a little added noise.
 
 ⚠️ In limited testing, this feature seems to be very compute-intensive. (Our testing combined _needColorFloat16Bool and _screenDitherBool.) Computers with only 2 cores seemed to become overwhelmed and crash. Suggest setting _needProcessorCoresMinimum to at least 4 or 6. We're still figuring out what's a reliable minimum.
@@ -1104,21 +1111,7 @@ The one assumption baked in is the output LSB, currently 1/255. On a known 10-bi
 
 Allard, R., & Faubert, J. (2008). The noisy-bit method for digital displays: Converting a 256 luminance resolution into a continuous resolution. Behavior Research Methods, 40(3), 735-743.
 https://link.springer.com/content/pdf/10.3758/BRM.40.3.735"
-_screenFloat16Bool,"_screenFloat16Bool (default FALSE). Float16 precision. 
-
-⚠️ In limited testing, this feature seems to be very compute-intensive. Computers with only 2 cores seemed to become overwhelmed and crash. Suggest setting _needProcessorCoresMinimum to at least 4 or 6. We're still figuring out what's a reliable minimum.
-
-IMPLEMENTATION. Implementation was harder than for _screenColorSpace. There were three 8-bit chokepoints in the render path (places where a color value is quantized to 8 bits per channel), and screenFloat16Bool bypasses  all three. The backbuffer itself becomes RGBA16F via gl.drawingBufferStorage. 
-
-Requires Chromium 122+. We should check for the needed browser features to support float16. We should check for the specific capability that we need, so that we'll support new browsers that support float16 as soon as they're released.
-
-1. PIXI's intermediate filter textures default to 8-bit, which would silently re-quantize anything passing through the filter. We overcome that by re-type them to HALF_FLOAT. 
-
-2. The other two bottlenecks are in color rendering of text and background. Text had two independent quantizations. The first text quantizaton is in JavaScript. PsychoJS's Color keeps full-precision floats internally: parsing ""rgb(127.755,...)"" gives _rgb = [0.50100, ...] exactly. However, the .hex getter throws that away, so 0.501 and 0.5029 both become 128 and are indistinguishable from then on. 
-
-3. The second text quantization is on the rasterization canvas, which is unfixable by the obvious route. PIXI v6 doesn't draw glyphs in WebGL. It draws them on a JavaScript 2D canvas and uploads the result as a texture, and a 2D canvas backing store is 8 bits per channel RGBA. So even if we fixed the JavaScript side by passing a higher-precision CSS string like rgb(127.755 127.755 127.755), the canvas would quantize it straight back to 128.
-
-We bypass these obstacles by rasterizing the glyph in pure white and carry the color separately. White is (255, 255, 255), which is exactly representable, so nothing is lost. Thus the texture holds only coverage, the antialiasing alpha describing what fraction of each pixel the glyph shape occupies. Coverage is geometric, not a color quantity. The real color arrives as a Float32Array uniform straight into the shader and never touches a canvas. A nice side effect is that, since the glyph texture is now color-independent, changing a stimulus color no longer requires re-rasterizing the text. It's just a uniform write. The background needs the same treatment for the same reason. It's drawn as a full-screen white quad inside the root container, tinted by the same float-color filter used for text, which both keeps the color at full precision and puts the background inside the dithered subtree."
+_screenFloat16Bool,❌ Use _needColorFloat16Bool instead.
 _screenMeasurePrecision,"_screenMeasurePrecision (default assume8Bit) controls measurement of the display’s luminance precision. It can either assume 8-bit precision, or run a perceptual test for 7–12 bit precision. During the test, digits are shown on a nearly-black background at the smallest luminance increment available for each bit depth (precision): 1/127 at 7 bit, 1/255 at 8 bit, 1/511 at 9 bit, 1/1023 at 10 bit, 1/2047 at 11 bit, 1/4095 at 12 bit. Correctly reporting the digit(s) at a precision sets a lower bound on the display’s effective precision. The scientist chooses whether one or two digits are tested per precision. With one digit, the guessing rate would be 10%; with two digits, only 1%. We anticipate that participants will reliably report visible digits, and will rarely try to guess invisible digits.
 Values:
 • assume8Bit: Assume 8-bit precision.
@@ -1155,7 +1148,7 @@ IMPORTANT: The newest distance calibration modes, including _calibrateDistance=p
 _stepperHistory,"_stepperHistory (default 1) If the new runtime text handler is enabled, this parameter determines how many old items are shown."
 _textUsesHTMLBool,"_textUsesHTMLBool (default FALSE) tells EasyEyes to use the HTML capability of PIXIJS text rendering. This allows us to use CSS, which we need to support variable fonts."
 _timeoutNewPhoneSec,"⭑ _timeoutNewPhoneSec (default 15) indicates how long to wait before timing out the connection of the computer to a new phone. If the phone's browser is too old to support our web page, it may freeze, so timing out is essential."
-_timeoutSec,❌ _timeoutSec is obsolete. Default 1e6. Use  _timeoutSoundCalibrationSec or _timeoutNewPhoneSec instead.
+_timeoutSec,❌ Use  _timeoutSoundCalibrationSec or _timeoutNewPhoneSec instead.
 _timeoutSoundCalibrationSec,"⭑ _timeoutSoundCalibrationSec (default 1e6) indicates how long to wait before timing out. We set it long to allow for slow internet connections. This is for development. Ultimately EasyEyes should always cope with slow internet connections, but this aids our search for a general solution.
 IMPORTANT: The 1000 Hz sound calibration fails with _timeoutSoundCalibrationSec=20, and works with _timeoutSoundCalibrationSec=1e6. studies that need sound calibration should set _timeoutSoundCalibrationSec=1e6 to be safe until a lower safe value is found. (I'd guess that 60 would be enough, depending on how long the 1000 Hz recordings are.)"
 _trackGazeExternallyBool,"When _trackGazeExternallyBool is TRUE (default is FALSE), then EasyEyes uses a RESTful node to turn on gaze tracking at onset of study and turn it off at end of study. And, at the end of the study, EasyEyes saves a CSV file to the Downloads folder. 
@@ -1264,19 +1257,19 @@ N = 1. One measurement is always accepted.
 N ≥ 2. Make N measurements. After N, keep measuring until at least two measurements (of all made) are consistent. Report the geometric mean of the consistent measurements (can be more than 2).
 
 Save all measurements in calibrateScreenSizeJSON."
-calibrateSound1000HzBool,Use _calibrateSound1000HzBool instead.
-calibrateSound1000HzDB,Use _calibrateSound1000HzDB instead.
-calibrateSound1000HzMaxSD_dB,Use _calibrateSound1000HzMaxSD_dB instead.
-calibrateSound1000HzPostSec,Use _calibrateSound1000HzPostSec instead.
-calibrateSound1000HzPreSec,Use _calibrateSound1000HzPreSec instead.
-calibrateSound1000HzSec,Use _calibrateSound1000HzSec instead.
-calibrateSoundAllHzBool,Use _calibrateSoundAllHzBool instead.
-calibrateSoundAllHzDB,Use _calibrateSoundAllHzDB instead.
-calibrateSoundMaxHz,Use _calibrateSoundMaxHz instead.
-calibrateSoundMinHz,Use _calibrateSoundMinHz instead.
-calibrateSoundSaveToCSVBool,Use _calibrateSoundSaveCSVBool instead.
-calibrateSoundToleranceDB,Use _calibrateSoundToleranceDB instead.
-calibrateTrackDistanceBool,Use _calibrateDistanceBool instead.
+calibrateSound1000HzBool,❌ Use _calibrateSound1000HzBool instead.
+calibrateSound1000HzDB,❌ Use _calibrateSound1000HzDB instead.
+calibrateSound1000HzMaxSD_dB,❌ Use _calibrateSound1000HzMaxSD_dB instead.
+calibrateSound1000HzPostSec,❌ Use _calibrateSound1000HzPostSec instead.
+calibrateSound1000HzPreSec,❌ Use _calibrateSound1000HzPreSec instead.
+calibrateSound1000HzSec,❌ Use _calibrateSound1000HzSec instead.
+calibrateSoundAllHzBool,❌ Use _calibrateSoundAllHzBool instead.
+calibrateSoundAllHzDB,❌ Use _calibrateSoundAllHzDB instead.
+calibrateSoundMaxHz,❌ Use _calibrateSoundMaxHz instead.
+calibrateSoundMinHz,❌ Use _calibrateSoundMinHz instead.
+calibrateSoundSaveToCSVBool,❌ Use _calibrateSoundSaveCSVBool instead.
+calibrateSoundToleranceDB,❌ Use _calibrateSoundToleranceDB instead.
+calibrateTrackDistanceBool,❌ Use _calibrateDistanceBool instead.
 calibrateTrackGazeBool,"⚠️ WORKS BUT NOT RECOMMENDED BECAUSE ACCURACY IS ABOUT 3 DEG (better if camera has more pixels), AND IT REQUIRES FREQUENT RECALIBRATION, WHICH THE PARTICIPANTS FIND TIRESOME. Set calibrateTrackGazeBool TRUE (default FALSE) to calibrate and use the webcam for gaze tracking. Calibration occurs once for the whole block, before the first trial, if any condition(s) set calibrateTrackGazeBool=TRUE. Gaze tracking uses the built-in webcam to monitor where the participant's eyes are looking. To be clear, in gaze tracking, the webcam looks at your eyes to figure out where on the screen your eyes are looking. It estimates that screen location. Gaze-contingent studies change the display based on where the participant is looking. Peripheral vision studies typically require good fixation and may discard trials for which fixation was too far from the fixation mark. Precision is low, with a typical error of 3 deg at 50 cm. We expect the error, in deg, to be proportional to viewing distance."
 closestPointEccentricitySetting,"🕑 closestPointEccentricitySetting (no default). VIEWING GEOMETRY
 viewingDistanceCm = distance from eye to closest point.
@@ -2544,7 +2537,7 @@ soundMicCm, provided by the scientist, is the distance from loudspeaker to micro
 soundEarCm, an internal parameter, is the estimated distance from loudspeaker to participant’s ear.
 soundEarCm = viewingDistanceCm;
 IMPORTANT: viewingDistanceCm is dynamic, measured 60 times a second, so soundEarCm is also dynamic."
-showNearestPointsBool,Use _showPerpendicularFeetBool instead.
+showNearestPointsBool,❌ Use _showPerpendicularFeetBool instead.
 showPageTurnInstructionBool,"showPageTurnInstructionBool (default TRUE), during ordinary reading displays ""Press SPACE for next page."", appropriately translated, at bottom center of page.
 INTERNATIONAL PHRASE:
 T_readingNextPage
