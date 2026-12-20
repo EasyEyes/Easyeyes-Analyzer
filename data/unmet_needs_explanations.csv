@@ -1114,7 +1114,7 @@ The one assumption baked in is the output LSB, currently 1/255. On a known 10-bi
 Allard, R., & Faubert, J. (2008). The noisy-bit method for digital displays: Converting a 256 luminance resolution into a continuous resolution. Behavior Research Methods, 40(3), 735-743.
 https://link.springer.com/content/pdf/10.3758/BRM.40.3.735"
 _screenFloat16Bool,❌ Use _needColorFloat16Bool instead.
-_screenMeasurePrecision,"_screenMeasurePrecision (default assume8Bit) controls measurement of the display’s luminance precision. It can either assume 8-bit precision, or run a perceptual test for 7–12 bit precision. During the test, digits are shown on a nearly-black background at the smallest luminance increment available for each bit depth (precision): 1/127 at 7 bit, 1/255 at 8 bit, 1/511 at 9 bit, 1/1023 at 10 bit, 1/2047 at 11 bit, 1/4095 at 12 bit. Correctly reporting the digit(s) at a precision sets a lower bound on the display’s effective precision. The scientist chooses whether one or two digits are tested per precision. With one digit, the guessing rate would be 10%; with two digits, only 1%. We anticipate that participants will reliably report visible digits, and will rarely try to guess invisible digits.
+_screenMeasurePrecision,"_screenMeasurePrecision (default assume8Bit) controls measurement of the display’s luminance precision. It can either assume 8-bit precision, or run a perceptual test for 7–12 bit precision. During the test, digits are shown on a dim background at the smallest luminance increment available for each bit depth (precision): 1/127 at 7 bit, 1/255 at 8 bit, 1/511 at 9 bit, 1/1023 at 10 bit, 1/2047 at 11 bit, 1/4095 at 12 bit. Correctly reporting the digit(s) at a precision sets a lower bound on the display’s effective precision. The scientist chooses whether one or two digits are tested per precision. With one digit, the guessing rate would be 10%; with two digits, only 1%. We anticipate that participants will reliably report visible digits, and will rarely try to guess invisible digits.
 Values:
 • assume8Bit: Assume 8-bit precision.
 • test1Digit: Use one digit to test each precision (7 to 12 bits).
@@ -1164,10 +1164,18 @@ NOTE: Use viewingDistanceAllowedHeadRotationDeg to restrict head rotation during
 _workAroundMissingSpaceBarBool,"_workAroundMissingSpaceBarBool (default FALSE). We need to make EasyEyes compatible with PANDA, which currently doesn't pass SPACE presses. When this parameter is true, and EasyEyes is waiting for the SPACE bar to be pressed, implement two work-arounds:
 1. Draw a long space bar button, centered at the bottom of the screen, which can be clicked as a substitute for pressing the SPACE bar.
 2. Accept pressing any SHIFT key as a substitute for pressing the SPACE bar."
-adjustToEquiluminanceDesiredHz,"adjustToEquiluminanceDesiredHz (default 15). The desired flicker rate, in cycles per second.
+adjustStimulus,"adjustStimulus (default disk) selects the kind of stimulus used with any of these tasks:
+targetTask = adjustToEquiluminance
+targetTask = adjustToUniqueRed
+targetTask = adjustToUniqueGreen
+targetTask = adjustToUniqueBlue
+targetTask = adjustToUniqueYellow
+= disk = uses a 2 deg disk (already implemented)
+= text = uses a 2 deg square block of text, specified by the font and reading parameters."
+adjustToEquiluminanceDesiredHz,"adjustToEquiluminanceDesiredHz (default 20). The desired flicker rate, in cycles per second.
 
 We’ll alternate the two colors at roughly adjustToEquiluminanceDesiredHz, e.g.  15 Hz. Use the same integer number of frames for each color. So if the screen’s frame rate is 60 z, and the desired flicker is 15 Hz, then use two frames (1/30 s) for each color, so a period will be 4 frames, 1/15 s. In general, suppose the frame rate is fHz, and compute
-framesPerColor = (fHz/2)/adjustToEquiluminanceDesiredHz;
+framesPerColor = fHz/(2*adjustToEquiluminanceDesiredHz);
 if (log10(ceil(framesPerColor)/framesPerColor) > log10(framesPerColor/floor(framesPerColor)){
   framesPerColor = floor(framesPerColor);
 }else{
@@ -1366,7 +1374,7 @@ fontCharacterSet,"⭑ fontCharacterSet is a string of unicode characters.
 LETTER IDENTIFICATION: On each trial, the target and flankers are randomly drawn from this character set, without replacement. Allowed responses are restricted to this character set. The other keys on the keyboard are dead. Letters may appear more than once in the string, to increase their probability of being drawn, but once one is drawn any identical letters are removed with it, so the drawn samples won't have any repeats. (We have no experience using repeats in the fontCharacterSet.)
 READING: The fontCharacterSet string is used to estimate typical spacing. For English I use lowercase a-z."
 fontColorName,fontColorName (default empty). It saves the condition's fontColorRGBA under the given name.
-fontColorFlankersRGBA,"🕑 fontColorFlankersRGBA (default empty) is ignored when empty, in which case the color of target and flanker letters is set by fontColorRGBA. When not empty, it specifies the color of the flanker letters, overriding the fontColorRGBA color. It has no effect on the target letter."
+fontColorFlankersRGBA,"🕑 fontColorFlankersRGBA (default empty) When not empty, it specifies the color of the flanker letters, overriding the fontColorRGBA color. It has no effect on the target letter. It's ignored when empty, in which case the color of target and flanker letters is set by fontColorRGBA."
 fontColorRGBA,"⭑ fontColorRGBA (default 0, 0, 0, 1 i.e. black) accepts TWO kinds of argument, EITHER a comma-separated list of four numbers RGBA (each ranging from 0 to 1) that specify font color, OR the name of a color variable, e.g. ""RedUniEq"", which holds the four RGBA numbers. The four numbers are ""RGB"", the red, green, and blue channels, and ""A"" which sets opacity (0 to 1). 0, 0, 0, 1 is black and 1, 1, 1, 1 is white.  Use screenColorRGBA to control the background color. The ColorRGBA controls include fontColorRGBA, fontTransparency, instructionFontColorRGBA, markingColorRGBA, screenColorRGBA, and targetColorRGBA. 
 
 ACCURACY. Color management is always used. You can obtain at least 10-bit accuracy by setting screenFloat16Bool=TRUE and screenDitherBool=TRUE. Also set _needCPUCores = 4 or more.
@@ -1924,8 +1932,8 @@ Useful with a peripheral target."
 markingBlankingRadiusReTargetHeight,"⭑ So that markings don't mask the target, the closest that a marking pixel can be to the traget center is specified by setting markingBlankingRadiusReTargetHeight (default 1) to the fraction of target height.
 Useful with any target eccentricity."
 markingClippedToStimulusRectBool,"⭑ markingClippedToStimulusRectBool TRUE requests that fixation and target marking be restricted to the stimulus rect, protecting the screen margins. Otherwise they are allowed to extend to the screen edges, a ""full bleed""."
-markingColorRGBA,"markingColorRGBA (default 0, 0, 0, 1 i.e. black) is a comma-separated list of four numbers (each ranging from 0 to 1) that specify the color of the marks (for fixation, etc.). ""RGB"" are the red, green, and blue channels. ""A"" controls opacity (0 to 1). 0,0,0,1 is black, 1, 1, 1, 1 is white. Use screenColorRGBA to control the background color. The ColorRGBA controls include fontColorRGBA, instructionFontColorRGBA, markingColorRGBA, screenColorRGBA, and targetColorRGBA. 
-WHEN ENTERING SEVERAL NUMBERS IN ONE CELL, WE STRONGLY SUGGEST BEGINNING WITH A SPACE, AND PUTTING A SPACE AFTER EVERY COMMA. THIS PREVENTS EXCEL FROM MISINTERPRETING THE STRING AS A SINGLE NUMBER."
+markingColorRGBA,"markingColorRGBA (default 0, 0, 0, 1 i.e. black) is a comma-separated list of four numbers (each ranging from 0 to 1) that specify the color of the marks (for fixation, etc.). It does not affect the color of any text. ""RGB"" are the red, green, and blue channels, each 0.0 to 1.0. ""A"" controls opacity (0.0 to 1.0). 0,0,0,1 is black, 1, 1, 1, 1 is white. Use screenColorRGBA to control the background color. The ColorRGBA controls include fontColorRGBA, instructionFontColorRGBA, markingColorRGBA, screenColorRGBA, and targetColorRGBA. 
+WHEN ENTERING SEVERAL NUMBERS IN ONE CELL, WE STRONGLY SUGGEST PUTTING A SPACE AFTER EVERY COMMA. THIS PREVENTS EXCEL FROM MISINTERPRETING THE COMMAS AS DECIMAL POINTS (A COMMON USE IN EUROPE) AND THE STRING AS A SINGLE NUMBER."
 markingFixationAfterTargetOffsetBool,🕑 markingFixationAfterTargetOffsetBool (default TRUE) determines whether the crosshair (if present) is erased along with the target.
 markingFixationAfterTargetOnset,"markingFixationAfterTargetOnset (default freeze) determines what happens to the crosshair when the target appears. There are four cases:
 * disappear: At target onset the crosshair is erased.
@@ -2327,21 +2335,21 @@ readingSetSize,"🕑 ⭑ readingSetSize (default 0.5) is the desired value, wit
 
 If any characters in the rendered text are clipping at large size, see fontPadding and fontMaxPhysicalPx."
 readingSetSizeBy,"⭑ readingSetSizeBy (default spacingDeg) determines how you specify the size of the text to be read. ""Typographer's point"" is abbreviated ""pt"", and 1 pt=1/72 inch. x-height is a well-defined text property. However, when you typeset a named font (e.g. Helvetica) at a particular font size (e.g. 12 pt), every metric of the typeset characters varies across fonts, because typographic industry conventions allow the type designer an arbitrary size scale factor, so here we call the typeset size (e.g. 12 pt), the ""nominal"" type size.
-• nominalPt sets the font's point size to readingNominalSizePt.
-• nominalDeg sets the font's point size to subtend readingNominalSizeDeg. The formula is 
+= nominalPt sets the font's point size to readingNominalSizePt.
+= nominalDeg sets the font's point size to subtend readingNominalSizeDeg. The formula is 
 nominalPt = (72/2.54)*2*tan(0.5*readingNominalSizeDeg*3.14159/180)*viewingDistanceCm.
-• xHeightPt sets the font's point size to achieve the x-height (the height of lowercase x) specified by readingXHeightPt 
-• xHeightDeg sets the font's point size to achieve the x-height (the height of lowercase x) specified by readingXHeightDeg.
+= xHeightPt sets the font's point size to achieve the x-height (the height of lowercase x) specified by readingXHeightPt 
+= xHeightDeg sets the font's point size to achieve the x-height (the height of lowercase x) specified by readingXHeightDeg.
 • spacingPt sets the font's point size to achieve the specified average letter-center-to-letter-center spacing readingSpacingPt.
 • spacingDeg sets the font's point size to achieve the specified average letter-center-to-letter-center spacing readingSpacingDeg."
 readingSetSizeUnit,"🕑 ⭑ readingSetSizeUnit (default spacingDeg) pairs with readingSetSize to specify the size of the text to be read. ""Typographer's point"" is abbreviated ""pt"", and 1 pt = 1/72 inch. ""x-height"" is a metric property of text, the height of the lowercase x. Unlike x-height, when you typeset a particular font (e.g. Helvetica) at a particular font ""size"" (e.g. 12 pt), all metrics of the typeset characters vary across fonts, because typographic tradition allows the type designer to choose an arbitrary size for (say) 12 pt type. All other dimensions are proportional. Here we call the typeset size (e.g. 12 pt) ""nominal""; it's a length in pts. 
-• nominalPt sets the font's point size to readingSetSize.
-• nominalDeg sets the font's point size so that the nominal size, in deg, equals readingSetSize. The formula is 
+= nominalPt sets the font's point size to readingSetSize.
+= nominalDeg sets the font's point size so that the nominal size, in deg, equals readingSetSize. The formula is 
 nominalPt = (72/2.54)*2*tan(0.5*readingSetSize*3.14159/180)*viewingDistanceCm. 
-• xHeightPt sets the font's point size to achieve the x-height (the height of lowercase x), in pt, specified by readingSetSize. 
-• xHeightDeg sets the font's point size to achieve the x-height (the height of lowercase x), in deg, specified by readingSetSize.
-• spacingPt sets the font's point size so that the average letter-center-to-letter-center spacing (pt) is approximately readingSetSize. In fact, we adjust font size so that the width of the fontCharacterSet string, in pt, divided by the string length in characters equals readingSetSize.
-• spacingDeg sets the font's point size so that the specified average letter-center-to-letter-center spacing (deg) is approximately readingSetSize.  In fact, we adjust point size so that the width of the fontCharacterSet string divided by the string length in characters equals readingSetSize."
+= xHeightPt sets the font's point size to achieve the x-height (the height of lowercase x), in pt, specified by readingSetSize. 
+= xHeightDeg sets the font's point size to achieve the x-height (the height of lowercase x), in deg, specified by readingSetSize.
+= spacingPt sets the font's point size so that the average letter-center-to-letter-center spacing (pt) is approximately readingSetSize. In fact, we adjust font size so that the width of the fontCharacterSet string, in pt, divided by the string length in characters equals readingSetSize.
+= spacingDeg sets the font's point size so that the specified average letter-center-to-letter-center spacing (deg) is approximately readingSetSize.  In fact, we adjust point size so that the width of the fontCharacterSet string divided by the string length in characters equals readingSetSize."
 readingSpacingDeg,"⭑ readingSpacingDeg (default 0.5) sets the average center-to-center letter spacing, provided readingSetSizeBy is spacingDeg. It sets the point size of the text to make this approximately the average center-to-center spacing (deg) of neighboring characters in words displayed. In fact, we adjust so that the width of the fontCharacterSet string divided by the number of numbers in the string equals readingSpacingDeg."
 readingSpacingPt,"readingSpacingPt (default 12) sets the average center-to-center letter spacing, provided readingSetSizeBy is spacingPt. It sets the point size of the text to make this approximately the average center-to-center spacing (deg) of neighboring characters in words displayed. In fact, we adjust so that the width of the fontCharacterSet string divided by the number of numbers in the string equals readingSpacingPt."
 readingTargetMaxWordFrequency,"readingTargetMaxWordFrequency. When reading, it is hard to notice or remember common words, so we exclude common words as the target for retention testing. When selecting a target, we keep drawing candidate targets randomly from the passage that was read until we find one that's acceptable. We reject any candidate target whose frequency in the corpus exceeds **readingTargetMaxWordFrequency**.
@@ -2358,10 +2366,10 @@ responseAllowedEarlyBool,"When responseAllowedEarlyBool is TRUE, the participant
 Also see markingOnsetAfterTargetOffsetSecs."
 responseClickedBool,"⭑ responseClickedBool (default TRUE). Allow participant to respond at every occasion by clicking (e.g. clicking the target letter in the fontCharacterSet). When ready for stimulus, allow clicking fixation instead of hitting SPACE. The various response modes are not exclusive. Enable as many as you like. And simulateParticipantBool can provide responses too. Note that, just for initiating the trial, responseMustTrackContinuouslyBool overrides other responseXXX settings so that the only way to initiate the trial is by tracking with the cursor; it has no effect on other screens, including the stimulus response at the end of the trial."
 responseIdentifyBy,"responseIdentifyBy (default ""image"") specifies how participant will identify the target. Valid choices are:
-"""" = requests default value.
-image = participant will identify by image.
-name = participant will identify by name.
-name, image = participant will identify by the combination of name and image."
+= """" = requests default value.
+= image = participant will identify by image.
+= name = participant will identify by name.
+= name, image = participant will identify by the combination of name and image."
 responseMaxOptions,"responseMaxOptions (default 100). Currently used only for identification, targetKind=letter and targetKind=image. Specifies the maximum number of options offered for the answer. The target is a random sample from the targetImageFolder. The foils are possible alternatives for the target. Duplicates are suppressed. Only the displayed target and foils count as the number of options.
 For example, you could set responseMaxOptions=10, when working with a full alphabet of 26 letters, so each answer screen will show only 10 letters, one of which is the target. 
 
@@ -2384,7 +2392,7 @@ responsePositiveFeedbackBool,"When responsePositiveFeedbackBool (default TRUE) i
 responsePurrWhenReadyBool,"When responsePurrWhenReadyBool (default FALSE) is TRUE, play a purring sound to alert the observer while we await their response. Pure 200 Hz tone indefinitely at amplitude 1. Stop purring when they respond."
 responseSkipBlockForWhom,"⭑ responseSkipBlockForWhom (default scientist) allows the scientist to skip a block by pressing SHIFT RIGHT ARROW ⇧▶. This is disabled if ProlificSessionID is not empty. There are three possible values: 
 • noone: ⇧▶ is ignored.
-• child: Assume that the participant is a child accompanied by a scientist. Pressing ⇧▶ on keyboard skips the block. This allows the scientist sitting with the child to skip the block if the child is exhausted or discouraged. Skipping from the keypad is impossible.
+• child: Assume that the participant is a child accompanied by a scientist. The scientist can press ⇧▶ on keyboard to skip the block. (We assume that the child doesn't figure this out.) This allows the scientist sitting with the child to skip the block if the child is exhausted or discouraged. Skipping from the keypad is impossible.
 • scientist: Assume that the participant is the scientist, who is skimming the study. Pressing ⇧▶ on keyboard or a ""Skip block"" key on the keypad (if active) skips the block. This allows the scientist, before collecting data, to quickly review all the conditions of an study. 
 
 NOTE: The ""scientist"" default is safe when collect your data using Prolific. Prolific participants cannot skip blocks. If you test participants without using Prolific (e.g. by sending them a URL directly) then set responseSkipBlockForWhom=noone to be sure they can't skip blocks."
@@ -2758,7 +2766,7 @@ targetKind,"⭑ targetKind (default letter) specifies the kind of target.
 = letter. On each trial, the target is a randomly selected character from the fontCharacterSet displayed in the specified font. Uses fontColorRGBA.
 
 = repeatedLetter. Display many copies of two targets, alternating across the screen. The observer reports both. Thus each presentation gets two responses, which count as two trials. The two target letters alternate for as many lines as fit on the screen and within targetRepeatsMaxLines. The last character at both ends of each line is targetRepeatsBorderCharacter. Neighboring lines are complementary so that the nearest letter from one line to a neighboring line is the other target.  David Regan and colleagues (1992) reported that in testing foveal acuity of patients with poor fixation (e.g. nystagmus) it helps to have a ""repeat-letter format"" eye chart covered with letters of the same size, so that no matter where the eye lands, performance is determined by the letter nearest to the point of fixation, where acuity is best. We here extend that idea to crowding. We cover some part of the screen with an alternating pattern of two letters, like a checkerboard, so that the letters can crowd each other, and ask the observer to report both letters. Again, we expect performance to be determined by the letters nearest to the (unpredictable) point of fixation, where crowding distance is least. HORIZONTALLY, the two targets alternate, forming a line, and size and spacing are specified in the usual way. VERTICALLY. If there is more than one line, then the line spacing (baseline to baseline) is the product of spacingOverSizeRatio and the height of the bounding box of fontCharacterSet.
-IMPORTANT: Some fonts may require increased fontPadding higher than its default value in order to avoid clipping of the letters. Such a high padding may cause errors in target lateness and duration. EasyEyes reports targetMeasuredLatenessSec and targetMeasuredDurationSec in the CSV file. Uses fontColorRGBA.
+IMPORTANT: Some fonts may require increased fontPadding higher than its default value in order to avoid clipping of the letters. Such a high padding may cause errors in target lateness and duration. EasyEyes reports targetMeasuredLatenessSec and targetMeasuredDurationSec in the CSV file. Text color is set by fontColorRGBA.
 
 = image. An image is randomly drawn, for this condition in this block, from a folder whose name is specified by targetImageFolder.
 * The random draw is with or without replacement, according to targetImageReplacementBool. 
