@@ -1550,8 +1550,8 @@ color_rsvp_binned_speed_summary <- function(d, bin_width = 0.5, min_n = 3L) {
 }
 
 # Points: geometric mean speed in 0.5-log bins of each reading's
-# threshold-normalized contrast, ±1 SE. Lines: sigmoid fits to the individual
-# readings. Sessions and archives are pooled (see the inclusion rules above).
+# threshold-normalized contrast, ±1 SE. Lines connect those binned points
+# within each color. Sessions and archives are pooled (see the inclusion rules above).
 plot_color_speed_normalized_geomean_binned <- function(data_list, summary_list = NULL) {
   d <- prepare_color_rsvp_binned_readings(data_list, summary_list)
   if (nrow(d) == 0) return(NULL)
@@ -1564,9 +1564,8 @@ plot_color_speed_normalized_geomean_binned <- function(data_list, summary_list =
   n_part <- color_rsvp_n_participants(d)
   summary_df <- color_rsvp_binned_speed_summary(d)
   if (nrow(summary_df) == 0) return(NULL)
-  fits <- color_rsvp_sigmoid_fits(d)
-  curves <- color_rsvp_sigmoid_curves(fits) %>%
-    dplyr::mutate(text_color = factor(text_color, levels = color_levels))
+  summary_df <- summary_df %>%
+    dplyr::arrange(text_color, x)
 
   summary_df <- summary_df %>%
     dplyr::mutate(
@@ -1587,7 +1586,7 @@ plot_color_speed_normalized_geomean_binned <- function(data_list, summary_list =
       group = text_color
     )
   ) +
-    ggplot2::geom_line(data = curves, linewidth = 0.7) +
+    ggplot2::geom_line(linewidth = 0.7) +
     ggplot2::geom_linerange(
       ggplot2::aes(ymin = y_lo, ymax = y_hi),
       linewidth = 0.55,
@@ -1596,7 +1595,6 @@ plot_color_speed_normalized_geomean_binned <- function(data_list, summary_list =
     color_rsvp_geom_points(summary_df, size = 3.2) +
     color_rsvp_n_annotation(n_part) +
     color_rsvp_scale_color(color_levels) +
-    # Curves span each color's readings; limits only zoom, so keep them all.
     ggplot2::scale_x_log10(
       breaks = color_rsvp_log_breaks_1_3(xlim),
       labels = color_rsvp_log_break_labels,
@@ -1615,7 +1613,7 @@ plot_color_speed_normalized_geomean_binned <- function(data_list, summary_list =
         "Inclusion: sessions with \u226519 of 28 staircases; first session only ",
         "per person; drop colors with equiluminance \u22640.\n",
         "Points: binned geometric means (\u2265 3 readings, \u00b11 SE). ",
-        "Lines: sigmoid fits to individual readings."
+        "Lines connect the binned points."
       ),
       x = "Threshold-normalized contrast",
       y = "RSVP speed (word/min)"

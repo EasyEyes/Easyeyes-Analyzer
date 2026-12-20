@@ -129,8 +129,19 @@ stopifnot(
   grepl("^RSVP reading speed vs\\.", p$labels$subtitle),
   grepl("Inclusion:.*19 of 28", p$labels$caption),
   grepl("first session only", p$labels$caption),
-  grepl("equiluminance", p$labels$caption)
+  grepl("equiluminance", p$labels$caption),
+  grepl("Lines connect the binned points", p$labels$caption),
+  !grepl("sigmoid", p$labels$caption, ignore.case = TRUE)
 )
+# The connecting line uses the plotted binned points, not a separate curve.
+line_layers <- Filter(function(layer) inherits(layer$geom, "GeomLine"), p$layers)
+stopifnot(
+  length(line_layers) == 1L,
+  inherits(line_layers[[1]]$data, "waiver")
+)
+built <- ggplot2::ggplot_build(p)
+line_data <- built$data[[which(vapply(p$layers, function(l) inherits(l$geom, "GeomLine"), logical(1)))]]
+stopifnot(nrow(line_data) == nrow(p$data))
 stopifnot(is.null(plot_color_speed_normalized_geomean_binned(list())))
 
 cat("colorRsvpBinned: ok\n")
