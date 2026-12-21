@@ -2263,10 +2263,10 @@ readingCorpusFoilsExclude,"readingCorpusFoilsExclude (default none). In selectin
 
 The response-phase of each trial asks the participant to identify the target word among foil words. All the words (foils) offered with the target are different from the target and each other. readingCorpusFoilsExclude specifies which words are excluded in foil selection. If readingCorpusFoils is a filename (i.e. not empty), then the foils are randomly sampled from words in the readingCorpusFoils (regardless of frequency).  If it's empty, then the foils are sampled from words in the readingCorpus that have approximately equal frequency in the readingCorpus as the target.  
 
-IMPLEMENTATION: To implement readingCorpusFoilsExclude throughout the session (i.e. study), EasyEyes makes a cumulative list of presented targets, ""pastTargets"", and another cumulative list of presented foilds, ""pastFoils"". It accumulates across all conditions, past and present, in this session. pastTargets accumulates targets, and pastFoils accumulates foils. Each condition can have different readingCorpus and readingCorpusFoils."
+IMPLEMENTATION: To implement readingCorpusFoilsExclude throughout the session (i.e. study), EasyEyes makes a cumulative list of presented targets, ""pastTargets"", and another cumulative list of presented foils, ""pastFoils"". It accumulates across all conditions, past and present, in this session. pastTargets accumulates targets, and pastFoils accumulates foils. Each condition can have different readingCorpus and readingCorpusFoils."
 readingCorpusShuffleBool,"readingCorpusShuffleBool (default FALSE), when TRUE requests that the condition be run from a shuffled copy of the corpus that is created and shuffled at the beginning of the block and discarded at the end of the block. If several interleaved conditions use the same readingCorpus and set readingCorpusShuffleBool=TRUE, then each uses its own independently shuffled copy. For shuffling, each string of non-whitespace characters is a ""word"", and every string of whitespace characters is replaced by a space. The word order is shuffled in the copy, which is used for all trials of this condition in this block. 
 (IT'S TEMPTING TO REMOVE TRAILING PUNCTUATION, BUT WE DON'T BECAUSE THAT WOULD DAMAGE ABBREVIATIONS LIKE DR. AND INC.)"
-readingCorpusTargetsExclude,"🕑 readingCorpusTargetsExclude (default none). In selecting targets from readingCorpus exclude:
+readingCorpusTargetsExclude,"readingCorpusTargetsExclude (default none). In selecting targets from readingCorpus exclude:
 1. none. No exclusion.
 2. pastTargets. Exclude former targets in this session. 
 3. pastTargetsAndFoils. Exclude former targets and foils in this session. 
@@ -2427,7 +2427,7 @@ numberOfTargetsTested = screensPerTrial * rsvpReadingWordsPerScreen
 Each target tested on the response screen counts as a Quest trial. There is one column per tested target. The columns are ordered appropriately, reflecting order of presentation, and direction of text, either left-to-right (e.g. English) or right-to-left (e.g. Arabic).
 
 PLEASE REMOVE THIS RESTRICTION. Currently must be consistent across rsvpReading conditions within a block due to implementation restrictions. Let us know if that's a problem."
-rsvpReadingRequireUniqueWordsBool,"If rsvpReadingRequireUniqueWordsBool is TRUE, only select words for the target sequence and foil words which have not yet been used as a target or foil. If FALSE, draw words directly from the corpus, even if those words have already been used in this condition."
+rsvpReadingRequireUniqueWordsBool,"If rsvpReadingRequireUniqueWordsBool is TRUE, only select words for the targets and foils which have not yet been used as a target or foil. If FALSE, draw words directly from the corpus, even if those words have already been used in this condition."
 rsvpReadingSpeechFinishPhrase,"rsvpReadingSpeechFinishPhrase (default ""Quit"") specifies the spoken phrase that the participant can use to end their response. Any words they said before the phrase are scored normally. The scientist can set the phrase in the response language."
 rsvpReadingSpeechSilenceSec,rsvpReadingSpeechSilenceSec (default 8) ends the spoken response after this much consecutive silence following the last displayed word. This applies both when the participant says nothing and when they stop after a partial answer. The silence timer restarts if they speak again.
 rsvpReadingSpeechTimeoutSec,"rsvpReadingSpeechMaxBeyondSec (default 20) Maximum duration of recording beyond the final RSVP word.
@@ -2612,7 +2612,7 @@ https://github.com/EasyEyes/threshold/blob/a9ea5a6c64d3c5ff0aacfc01c86b6a5aecf64
 simulationThreshold,simulationThreshold (default 2). The actual threshold of the simulated observer in linear units (not log). We test the implementation of Quest by testing how well it estimates simulationThreshold.
 soundBackground,soundBackground (default empty). The filename of a sound file to be played as background during each trial. We are adding this feature for a study by Emmalina Wu to measure the effect of sound on RSVP reading speed. Sound volume is controlled by soundBackgroundDBSPL. Ask participants to set manual volume control to max.
 soundBackgroundDBSPL,soundBackgroundDBSPL (default 40). Controls level of background sound.
-soundBackgroundDuring,"soundBackgroundDuring (default response). Selects which parts of the trial are accompanied by the background sound. 
+soundBackgroundDuring,"soundBackgroundDuring (default stimulus). Selects which parts of the trial are accompanied by the background sound. 
 = preStimulus = from beginning of trial until the stimulus appears.
 = stimulus = during the stimulus.
 = response = after the stimulus, through response, until the end of the trial."
