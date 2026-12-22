@@ -2841,17 +2841,17 @@ targetSoundNoiseOnsetReTargetSec,Positive when noise starts after the target sta
 targetSoundPhrase,"targetSoundPhrase (default empty string) is a text phrase that is used when targetKind is 16ChannelSound. The phrase consists of a series of words and category names, with each category name preceded by #. Currently the targetSoundPhrase is ""Ready Baron GoTo #Color #Number Now"". Every word must appear as a sound file with that name, and every category must appear as a folder with that name, both in the current talker folder in the targetSoundFolder."
 targetSpaceConstantDeg,targetSpaceConstantDeg (default practially infinite) is the 1/e radius of the Gaussian envelope in deg.
 targetTask,"⭑ targetTask (default empty). Can be one or more of the following categories, separated by commas,
-• identify: is forced-choice categorization of the target among known possibilities, e.g. a letter from a characterSet or an orientation among several. 
-• detect: In yes-no detection, we simply ask ""Did you see the target?"". In two-alternative forced choice detection, we might display two intervals, only one of which contained the target, and ask the observer which interval had the target: 1 or 2? We rarely use detection because it needs many more trials to measure a threshold because its guessing rate is 50%, whereas identifying one of N targets has a guessing rate of only 1/N.
-• adjust: the participant uses left and right arrow keys to adjust the parameter specified by thresholdParameter to a subjective threshood.
-• adjustToEquiluminance asks participant to adjust luminance of fontColorRGBA to match luminance of background (minimum flicker). This method is called Heterochromatic Flicker Photometry. If you provide a color variable name to fontColorRGBA, then the resulting equiluminant color will be saved in a new color variable, with a new name formed by appending ""Eq"" to the old name. The old color variable is not modified. See fontColorName for instructions on how to specify a color variable.
-• adjustToUniqueRed use slider to adjust hue of a 2 deg disk to be a red that is neither bluish nor yellowish. Save the result as a color variable, UniqueRed.
-• adjustToUniqueGreen use slider to adjust hue of a 2 deg disk to be a green that is neither blueish nor yellowish. Save the result as a color variable, UniqueGreen.
-• adjustToUniqueBlue use slider to adjust hue of a 2 deg disk to be a blue that is neither greenish nor redish. Save the result as a color variable, UniqueBlue.
-• adjustToUniqueYellow use slider to adjust hue of a 2 deg disk to be a yellow that is neither greenish nor redish. Save the result as a color variable, UniqueYellow.
-• questionAndAnswer:  For questionAndAnswer, which can have multiple questions in a single condition.
-🕑 questionAnswer:  For questionAnswer (not yet implemented), which can have multiple questions in a single condition.
-🕑 rate: The participant is invited to rate on a scale of 1 to 7. The targetKind can be reading, image, or sound."
+= identify: is forced-choice categorization of the target among known possibilities, e.g. a letter from a characterSet or an orientation among several. 
+= detect: In yes-no detection, we simply ask ""Did you see the target?"". In two-alternative forced choice detection, we might display two intervals, only one of which contained the target, and ask the observer which interval had the target: 1 or 2? We rarely use detection because it needs many more trials to measure a threshold because its guessing rate is 50%, whereas identifying one of N targets has a guessing rate of only 1/N.
+= adjust: the participant uses left and right arrow keys to adjust the parameter specified by thresholdParameter to a subjective threshood.
+= adjustToEquiluminance asks participant to adjust luminance of fontColorRGBA to match luminance of background (minimum flicker). This method is called Heterochromatic Flicker Photometry. If you provide a color variable name to fontColorRGBA, then the resulting equiluminant color will be saved in a new color variable, with a new name formed by appending ""Eq"" to the old name. The old color variable is not modified. See fontColorName for instructions on how to specify a color variable. 
+= adjustToUniqueRed use slider to adjust hue of a 2 deg disk to be a red that is neither bluish nor yellowish. Save the result as a color variable, UniqueRed.
+= adjustToUniqueGreen use slider to adjust hue of a 2 deg disk to be a green that is neither blueish nor yellowish. Save the result as a color variable, UniqueGreen.
+= adjustToUniqueBlue use slider to adjust hue of a 2 deg disk to be a blue that is neither greenish nor redish. Save the result as a color variable, UniqueBlue.
+= adjustToUniqueYellow use slider to adjust hue of a 2 deg disk to be a yellow that is neither greenish nor redish. Save the result as a color variable, UniqueYellow.
+= questionAndAnswer:  For questionAndAnswer, which can have multiple questions in a single condition.
+= 🕑 questionAnswer:  For questionAnswer (not yet implemented), which can have multiple questions in a single condition.
+= 🕑 rate: The participant is invited to rate on a scale of 1 to 7. The targetKind can be reading, image, or sound."
 targetThicknessDeg,targetThicknessDeg (default 5/60=0.083) is the stroke thickness of Vernier target.
 targetTimeConstantSec,"targetTimeConstantSec (default practically infinite, 1e10) is the time for the temporal Gaussian envelope modulating target contrast to drop from 1 to 1/e."
 targetWhenSec,🕑 targetWhenSec (default 0) indicates how much later the middle time of the target occurs relative to the middle of the movie.
