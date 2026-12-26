@@ -2610,7 +2610,7 @@ rand(1) returns a random sample from the uniform distribution from 0 to 1.
 The source code for our simulation model is here:
 https://github.com/EasyEyes/threshold/blob/a9ea5a6c64d3c5ff0aacfc01c86b6a5aecf64369/components/simulatedObserver.js"
 simulationThreshold,simulationThreshold (default 2). The actual threshold of the simulated observer in linear units (not log). We test the implementation of Quest by testing how well it estimates simulationThreshold.
-soundBackground,soundBackground (default empty). The filename of a sound file to be played as background during each trial. We are adding this feature for a study by Emmalina Wu to measure the effect of sound on RSVP reading speed. Sound volume is controlled by soundBackgroundDBSPL. Ask participants to set manual volume control to max.
+soundBackground,"soundBackground (default empty). The filename of a sound file to be played as background during each trial. We are adding this feature for a study by Emmalina Wu to measure the effect of sound on RSVP reading speed. Sound volume is controlled by soundBackgroundDBSPL. The study should ask the participants to set manual volume control to max. If you compile your study spreadsheet as an individual file, then the sound file must be uploaded in advance by giving it to the compiler. If you compile your spreadsheet in a source.zip or raw.source.zip archive, then the sound file should be included in the archive."
 soundBackgroundDBSPL,soundBackgroundDBSPL (default 40). Controls level of background sound.
 soundBackgroundDuring,"soundBackgroundDuring (default stimulus). Selects which parts of the trial are accompanied by the background sound. 
 = preStimulus = from beginning of trial until the stimulus appears.
